@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Hundred-Year Afternoon · Water</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#12191a; color:#fff3d8; font:15px Arial,sans-serif; overflow:hidden; user-select:none }
+  canvas { display:block; touch-action:none; cursor:ns-resize }
+  #instrument { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity .4s }
+  #instrument.ready { opacity:1 }
+  #nick { position:absolute; top:40%; left:calc(50% + 3.9vh); padding-left:2.25vh; transform:translateY(-50%); font:19px Georgia; text-shadow:0 1px 3px black }
+  #nick:before { position:absolute; top:50%; left:0; width:1.5vh; height:2px; background:currentColor; content:"" }
+  #crease { position:absolute; left:50%; transform:translate(-50%,50%); filter:drop-shadow(0 1px 2px #170f06) }
+  #cue { position:absolute; bottom:3.5%; left:0; right:0; text-align:center; font:italic 22px Georgia,serif; letter-spacing:.012em; text-shadow:0 1px 4px #000 }
+  .strip { position:absolute; bottom:10%; width:24vh; text-align:center; text-shadow:0 1px 3px #000 }
+  .strip:first-of-type { right:calc(50% + 4vh) }
+  .strip + .strip { left:calc(50% + 4vh) }
+  .strip em { font:normal 12px Arial; text-transform:uppercase; letter-spacing:.13em }
+  .strip b { display:block; margin:8px auto; height:2px; background:#ffdc91; box-shadow:0 1px 1px #30220d }
+  .strip span { font:16px Georgia }
+  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; pointer-events:auto; padding:10px 0; border-bottom:1px solid transparent }
+  button:hover, button[aria-pressed=true] { border-color:#d7b471 }
+  #reading { position:absolute; left:3vw; bottom:4%; text-shadow:0 1px 4px black }
+  #reading button { margin-right:20px; font:20px Georgia }
+  #reading small { display:block; letter-spacing:.16em; text-transform:uppercase; font-size:11px; color:#e8d1a7 }
+  #source { position:absolute; bottom:4%; right:3vw; text-align:right; font:12px/1.55 Arial; color:#e3dacc; text-shadow:0 1px 4px #000 }
+</style>
+<script type="importmap">{"imports":{"three":"../../vendor/three/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas aria-label="A stone coast rises when you drag the reflection upward from miles to hours."></canvas>
+<div id="instrument" inert>
+  <span id="nick">½</span>
+  <svg id="crease" width="62" height="13" viewBox="0 0 62 13" aria-hidden="true">
+    <path d="M1 11 Q28 10 31 2 Q34 10 61 11" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  </svg>
+  <section class="strip"><em>US 441</em><b></b><span></span></section>
+  <section class="strip"><em>Oakland Ave</em><b></b><span></span></section>
+  <div id="cue"></div>
+  <div id="reading">
+    <small>Below 40 mph</small>
+    <button id="miles">Miles</button><button id="hours">Hours</button>
+    <small id="years"></small>
+  </div>
+  <div id="source">CFRPM v7 · 2025 PM model<br>Hours include free running.<br>Another run overestimated peak hours.</div>
+</div>
+<script type="module" src="./water.js"></script>
+<nav aria-label="The three sites" style="position:fixed;left:10px;bottom:10px;z-index:2147483000;display:flex;gap:2px;font:12px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:5px 6px"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

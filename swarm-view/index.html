@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The swarm, live</title>
+<style>
+:root{--bg:#0e1014;--panel:#15181e;--line:#2c313b;--text:#ebe9e4;--dim:#a9a6a0;--A:#5fd08a;--B:#e6b566;--C:#7aa7ff;--S:#e58ac0;--X:#ffffff;--fire:#ff7b6e;--wait:#f2c94c;--quiet:#8fb4ff}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 390px;height:100%}
+#stage{position:relative;min-height:0;overflow:hidden}
+#c{display:block;width:100%;height:100%;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;background:rgba(14,16,20,.86);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px;line-height:1.3;white-space:nowrap;color:var(--text);font-family:inherit;text-align:center}
+.tag b{font-weight:600}
+.tag i{display:block;font-style:normal;color:var(--dim);font-size:11px;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.tag.rest{opacity:.75} .far .tag.rest{display:none} .nobubbles .tag i,.far .tag:not(.sel) i{display:none}
+.tag.sel{border-color:#fff;background:#000;opacity:1;display:block!important}
+.tag.waiting{border-color:var(--wait)} .tag.quiet{border-color:var(--quiet)} .tag.fired b{color:var(--fire)}
+#hud{position:absolute;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:calc(100% - 20px)}
+button{font:inherit;color:var(--text);background:#1d2129;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#8a909c;outline:none} button[aria-pressed=true]{background:#2c3340;border-color:#8a909c}
+#hud label{background:rgba(14,16,20,.8);padding:3px 8px;border-radius:6px;border:1px solid var(--line)}
+#lost{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#3a1512;border:1px solid var(--fire);padding:10px 14px;border-radius:8px}
+#panel{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:14px 16px 30px;overflow-wrap:anywhere}
+h1{font-size:19px;margin:0} h2{font-size:15px;margin:18px 0 6px} h3{font-size:13px;margin:12px 0 4px;color:var(--dim);font-weight:600}
+p{margin:4px 0} small,.dim{color:var(--dim)}
+.lock{border:1px solid var(--wait);border-radius:8px;padding:7px 10px;margin:10px 0}
+.lock.open{border-color:var(--A)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+ul,ol{list-style:none;margin:0;padding:0}
+#teams li{padding:6px 0;border-top:1px solid var(--line)}
+#teams li button,.who{font-weight:600;padding:1px 8px;margin-right:4px}
+.chip{display:inline-block;border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line);margin-left:4px}
+.chip.waiting{border-color:var(--wait);color:var(--wait)} .chip.quiet{border-color:var(--quiet);color:var(--quiet)} .chip.active{border-color:var(--A);color:var(--A)}
+.chip.fired{border-color:var(--fire);color:var(--fire)}
+#pop{position:absolute;left:50%;top:92px;transform:translateX(-50%);margin:0;width:min(560px,94%);max-height:calc(100% - 110px);overflow:auto;overflow-wrap:anywhere;
+  border:1px solid #8a909c;border-radius:12px;padding:14px 16px;background:#101318;color:var(--text);box-shadow:0 12px 40px rgba(0,0,0,.6);z-index:5}
+#pop ol li{padding:3px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:62px 1fr;gap:6px}
+#pop ol li.w{color:var(--wait)} #pop ol.notime li{grid-template-columns:1fr} #pop ol.notime small{display:none}
+#pop .report{white-space:pre-wrap;background:#171b22;border-radius:8px;padding:8px 10px}
+#pop .big{font-size:18px;line-height:1.35}
+#wholebox iframe{width:100%;height:60vh;border:1px solid var(--line);border-radius:8px;background:#0e1014}
+#thread li{display:block!important;padding:6px 0;border-top:1px solid var(--line);white-space:pre-wrap}
+#thread li.me b{color:#9fc7ff}
+#talk{display:grid;gap:6px;margin-top:8px}
+#talk textarea{font:inherit;color:var(--text);background:#0b0d10;border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
+#talk button{justify-self:start;background:#2c3340}
+#news{position:absolute;left:10px;top:86px;display:grid;gap:6px;width:min(520px,calc(100% - 20px));z-index:4}
+.news{background:rgba(16,19,24,.96);border:1px solid var(--line);border-left-width:5px;border-radius:8px;padding:7px 10px;cursor:pointer}
+.news button{float:right;margin-left:6px;padding:0 8px}
+.tag.pm{border-color:#fff;font-size:13px;letter-spacing:.04em;opacity:1;display:block!important}
+.tag.hasnews{border-color:var(--wait);box-shadow:0 0 0 3px rgba(242,201,76,.35)}
+.opt{border:1px solid var(--line);border-left-width:5px;border-radius:10px;padding:8px 12px;margin:10px 0}
+.opt h2{margin:0 0 4px} .opt p{margin:4px 0}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.shots img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:4px;display:block;background:#222}
+.shots a{color:var(--dim);font-size:12px;text-decoration:none}
+#events li{padding:3px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:44px 1fr;gap:6px}
+#events .fire{color:var(--fire)} #events .lost{color:var(--dim)}
+details summary{cursor:pointer;color:var(--dim);padding:4px 0}
+a{color:#9fc7ff}
+@media (max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58vh auto;height:auto}#panel{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="c" aria-label="Top-down 3D floor: one bot for each agent. The same information is in the list beside it."></canvas>
+    <div id="labels"></div>
+    <div id="hud">
+      <button data-view="all" aria-pressed="true">Whole floor</button>
+      <button data-view="top">Straight down</button>
+      <button data-view="S">Scouts</button>
+      <button data-view="A">Option A</button>
+      <button data-view="B">Option B</button>
+      <button data-view="C">Option C</button>
+      <button data-view="E">Work ended</button>
+      <label><input type="checkbox" id="bubbles" checked> Show what each bot is doing</label>
+    </div>
+    <div id="lost" hidden>Lost contact with the status server. Retrying.</div>
+    <div id="news" aria-live="polite"></div>
+    <dialog id="pop" aria-label="Report on the selected bot, and the place to talk to it">
+      <p style="float:right;margin:0"><button id="close" type="button">Close</button></p>
+      <div id="popbody"></div>
+      <div id="wholebox"></div>
+      <h3 id="chattitle"></h3>
+      <ol id="thread"></ol>
+      <form id="talk"><textarea id="note" rows="2" aria-labelledby="chattitle"></textarea><button>Send</button><small id="chathint" class="dim"></small></form>
+    </dialog>
+  </div>
+  <aside id="panel">
+    <h1>The swarm, live</h1>
+    <p class="dim" id="clock">Connecting.</p>
+    <p><a href="/sites" target="_blank">All the websites in the research</a>: every site the scouts looked at, and their picks</p>
+    <p class="lock" id="lock">Build is locked. Nothing is built until you approve a concept.</p>
+    <section id="options"></section>
+    <section id="teams"></section>
+    <h2>Latest events</h2>
+    <ol id="events"></ol>
+    <h2>How to read it</h2>
+    <p class="dim">Each bot is one agent. A moving bot with a lit antenna is working. A yellow tag means it is mostly waiting; a blue tag means no action for ten minutes. Every bot that is no longer working moves to the Work ended zone at the bottom: standing if it finished, lying down if it was fired (red) or cut off by the crash (grey). Drag to turn the floor, scroll to zoom, click any bot for its report.</p>
+  </aside>
+</div>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three'
+import { OrbitControls } from './vendor/OrbitControls.js'
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const $ = s => document.querySelector(s)
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const span = sec => sec < 90 ? `${Math.max(0, Math.round(sec))} s` : sec < 5400 ? `${Math.round(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${Math.round(sec % 3600 / 60)} min`
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const COLOR = { A: 0x5fd08a, B: 0xe6b566, C: 0x7aa7ff, S: 0xe58ac0, X: 0xffffff, E: 0x9aa0ab }
+const CSS = { A: 'var(--A)', B: 'var(--B)', C: 'var(--C)', S: 'var(--S)', X: 'var(--X)' }
+
+// The floor. Pads are [centre x, centre z, width, depth, label] in the zone's own coordinates.
+const OPTION_PADS = {
+  research: [-4.5, -20.5, 26, 8, 'RESEARCH'], concept: [-4.5, -11, 26, 8, 'CONCEPTS'], direction: [-4.5, -1.5, 26, 8, 'DIRECTION · RED TEAM'],
+  preview: [-4.5, 7.4, 26, 6.6, 'PREVIEW · a mockup for you to judge'], build: [-4.5, 17.2, 26, 6.6, 'BUILD'], critics: [-4.5, 24.8, 26, 6.6, 'CRITICS'], gate: [13.5, -11, 8, 27, 'REVIEW GATE'], pm: [12.5, -27.1, 10, 4.6, 'PROJECT MANAGER'],
+}
+const ZONES = {
+  S: { name: 'Scouts', title: 'SCOUTS · searching the internet for designs', sub: 'Claude Fable 5.2 and Opus 5.5 · max effort', x: 0, z: -33, w: 118, d: 16, view: [0, 58, 20], focus: [-17, 1.6],
+       pads: { supervisor: [-51, 1.6, 12, 9.6, 'SUPERVISOR'], scout: [-17, 1.6, 50, 9.6, 'SCOUTS'], curator: [19, 1.6, 16, 9.6, 'CURATOR'] } },
+  A: { name: 'Option A', title: 'OPTION A · LIFE', sub: 'Claude Fable 5.2 · max effort', x: -40, z: 7, w: 38, d: 60, view: [0, 82, 30], pads: OPTION_PADS },
+  B: { name: 'Option B', title: 'OPTION B · MASS', sub: 'Claude Opus 5.5 · max effort', x: 0, z: 7, w: 38, d: 60, view: [0, 82, 30], pads: OPTION_PADS },
+  C: { name: 'Option C', title: 'OPTION C · TIME', sub: 'GPT 6.3 Astra via Codex · ultra effort', x: 40, z: 7, w: 38, d: 60, view: [0, 82, 30], pads: OPTION_PADS },
+  // Everyone whose work has ended, one pad for each team, packed closer than the stations.
+  E: { name: 'Work ended', title: 'WORK ENDED', sub: 'standing: finished · lying, red: fired · lying, grey: cut off by the crash', x: 0, z: 52, w: 118, d: 24, view: [0, 64, 24], spacing: 2.5,
+       pads: { S: [-43.5, 2, 27, 18, 'SCOUTS'], A: [-14.5, 2, 27, 18, 'OPTION A'], B: [14.5, 2, 27, 18, 'OPTION B'], C: [43.5, 2, 27, 18, 'OPTION C'] } },
+}
+
+const canvas = $('#c'), stage = $('#stage'), labels = $('#labels')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x0e1014)
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 900)
+const controls = new OrbitControls(camera, canvas)
+Object.assign(controls, { enableDamping: !reduce, maxPolarAngle: 1.2, minDistance: 14, maxDistance: 420, screenSpacePanning: false })
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1c22, 1.1))
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.2)
+sun.position.set(-50, 110, 40); sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 90, bottom: -90, near: 10, far: 300 })
+scene.add(sun)
+
+const slab = (w, d, color, y, opacity = 1) => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color, roughness: .95, transparent: opacity < 1, opacity }))
+  m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; return m
+}
+// Words painted on the floor, so they read from above.
+const words = (text, height, color = '#ebe9e4', weight = 600) => {
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), px = 64
+  g.font = `${weight} ${px}px system-ui, "Segoe UI", sans-serif`
+  cv.width = Math.ceil(g.measureText(text).width) + 16; cv.height = px + 24
+  g.font = `${weight} ${px}px system-ui, "Segoe UI", sans-serif`; g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 8, cv.height / 2)
+  const tex = new THREE.CanvasTexture(cv); tex.anisotropy = 8; tex.colorSpace = THREE.SRGBColorSpace
+  const w = height * cv.width / cv.height
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, height), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }))
+  m.rotation.x = -Math.PI / 2; m.userData.w = w; return m
+}
+const place = (mesh, x, z, y = .06) => { mesh.position.set(x + mesh.userData.w / 2, y, z); return mesh }   // x is the left edge
+
+scene.add(slab(400, 400, 0x0b0d10, -.02))
+const barriers = {}
+for (const [key, zn] of Object.entries(ZONES)) {
+  const g = new THREE.Group(); g.position.set(zn.x, 0, zn.z); scene.add(g)
+  const edge = slab(zn.w, zn.d, COLOR[key], 0); edge.material.roughness = 1; g.add(edge)
+  g.add(slab(zn.w - .5, zn.d - .5, 0x151920, .01))
+  g.add(place(words(zn.title, 1.7, '#' + COLOR[key].toString(16).padStart(6, '0'), 700), -zn.w / 2 + 1.2, -zn.d / 2 + 1.6))
+  g.add(place(words(zn.sub, 1.05, '#a9a6a0', 500), -zn.w / 2 + 1.2, -zn.d / 2 + 3.2))
+  for (const [cx, cz, w, d, label] of Object.values(zn.pads)) {
+    const pad = slab(w - .6, d - .6, 0x1f2430, .02); pad.position.x = cx; pad.position.z = cz; g.add(pad)
+    g.add(place(words(label, .8, '#8f96a3', 600), cx - w / 2 + .6, cz - d / 2 + .75, .07))
+  }
+  if (zn.pads.build) {   // the owner's lock across the way to the build
+    const bar = slab(zn.w - 3, 1.5, 0xf2c94c, .03); bar.position.z = 12.3; g.add(bar)
+    const locked = place(words('LOCKED · build waits for your approval', .95, '#14161a', 700), -zn.w / 2 + 2.2, 12.3, .08)
+    const open = place(words('APPROVED · building', .95, '#0e1410', 700), -zn.w / 2 + 2.2, 12.3, .08); open.visible = false
+    g.add(locked, open); barriers[key] = { bar, locked, open }
+  }
+}
+
+// A pad's slots, filled row by row.
+const slot = (zoneKey, padKey, i) => {
+  const zn = ZONES[zoneKey], [cx, cz, w, d] = zn.pads[padKey], gap = zn.spacing || 3.2
+  const cols = Math.max(1, Math.floor((w - 1.2) / gap)), col = i % cols, row = Math.floor(i / cols)
+  return new THREE.Vector3(zn.x + cx - (cols - 1) * gap / 2 + col * gap, 0, zn.z + cz - d / 2 + 3.1 + row * gap)
+}
+
+const GEO = {
+  body: new THREE.CapsuleGeometry(.8, .7, 4, 14), head: new THREE.SphereGeometry(.6, 18, 14), visor: new THREE.BoxGeometry(.82, .2, .3),
+  stalk: new THREE.CylinderGeometry(.045, .045, .6), tip: new THREE.SphereGeometry(.17, 12, 10), halo: new THREE.TorusGeometry(.6, .07, 8, 24), cap: new THREE.CylinderGeometry(.5, .62, .28, 16),
+}
+const bots = new Map()
+function makeBot(a) {
+  const colour = COLOR[a.team]
+  const skin = new THREE.MeshStandardMaterial({ color: colour, roughness: .5, metalness: .15 })
+  const tipMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: colour, emissiveIntensity: 1.2 })
+  const group = new THREE.Group(), upright = new THREE.Group(); group.add(upright)
+  const add = (geo, mat, y, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(0, y, z); m.castShadow = true; upright.add(m); return m }
+  add(GEO.body, skin, 1.15); add(GEO.head, skin, 2.3); add(GEO.stalk, skin, 3.05); add(GEO.tip, tipMat, 3.4)
+  add(GEO.visor, new THREE.MeshStandardMaterial({ color: 0x0b0d10, emissive: 0xbfefff, emissiveIntensity: .8 }), 2.36, .46)
+  if (a.station === 'gate') add(GEO.halo, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: .6 }), 3.75).rotation.x = Math.PI / 2   // reviewers wear a ring
+  if (/director|supervisor|curator|manager/.test(a.role)) add(GEO.cap, new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: .6 }), 2.95)                              // those who decide wear a cap
+  if (a.team === 'X' || a.station === 'pm') group.scale.setScalar(1.5)
+  scene.add(group)
+  const el = document.createElement('button'); el.className = 'tag'; el.type = 'button'
+  el.addEventListener('click', () => select(a.id)); labels.append(el)
+  const bot = { a, group, upright, skin, tipMat, el, pos: new THREE.Vector3(), home: new THREE.Vector3(), wander: new THREE.Vector3(), next: 0, phase: Math.random() * 6, lean: 0 }
+  group.userData.bot = bot
+  return bot
+}
+
+let selected = null, firstLoad = true, state = null
+const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.85, 40), new THREE.MeshBasicMaterial({ color: 0xffffff }))
+ring.rotation.x = -Math.PI / 2; ring.position.y = .09; ring.visible = false; scene.add(ring)
+
+function apply(s) {
+  state = s
+  const pads = {}
+  for (const a of s.agents) {
+    const working = a.status === 'working'   // a station holds only the bots working there; the rest go to the Work ended zone
+    ;(pads[working ? (a.team === 'X' ? 'S' : a.team) + '|' + a.station : 'E|' + a.team] ||= []).push(a)
+  }
+  for (const [key, list] of Object.entries(pads)) {
+    const [zone, pad] = key.split('|')
+    if (zone === 'E') list.sort((a, b) => a.last - b.last)   // in the order they stopped, so nobody shuffles when another arrives
+    list.forEach((a, i) => {
+      let bot = bots.get(a.id)
+      const home = slot(zone, pad, i)
+      if (!bot) {
+        bot = makeBot(a); bots.set(a.id, bot)
+        const own = ZONES[a.team === 'X' ? 'S' : a.team]
+        bot.pos.copy(firstLoad || reduce ? home : new THREE.Vector3(own.x, 0, own.z - own.d / 2 - 3))   // a new hire walks in from its team's door
+      }
+      bot.a = a; bot.home.copy(home); bot.lift = a.status === 'working' ? (i % 3) * 30 : 0
+      const resting = a.status !== 'working'
+      bot.skin.color.setHex(a.status === 'fired' ? 0x8a3a33 : a.status === 'lost' ? 0x4d515a : COLOR[a.team]).multiplyScalar(a.status === 'done' ? .42 : 1)
+      const news = a.station === 'pm' && a.said > seen(a.id)
+      bot.news = news
+      bot.el.className = `tag ${resting ? 'rest' : ''} ${a.status} ${a.health || ''} ${selected === a.id ? 'sel' : ''} ${a.station === 'pm' ? 'pm' : ''} ${news ? 'hasnews' : ''}`
+      bot.el.innerHTML = `<b>${esc(a.name)}</b>${a.status === 'working' ? `<i>${news ? 'has news for you' : esc(a.doing)}</i>` : ''}`
+      bot.el.title = `${a.name}: ${a.role} (${a.status})`
+    })
+  }
+  firstLoad = false
+  for (const [key, b] of Object.entries(barriers)) {
+    const ok = s.approved.includes(key)
+    b.open.visible = ok; b.locked.visible = !ok; b.bar.material.color.setHex(ok ? 0x5fd08a : 0xf2c94c)
+  }
+  renderPanel(s); renderOptions(s); renderNews(s)
+}
+const seen = id => +(localStorage['seen-' + id] || 0)
+
+// One card for each option: where it stands, its concept in a sentence, and the way to its project manager.
+function renderOptions(s) {
+  $('#options').innerHTML = Object.values(s.options).map(o => {
+    const pm = s.agents.find(a => a.id === 'pm-' + o.id)
+    return `<div class="opt" style="border-left-color:${CSS[o.id]}">
+      <h2>Option ${o.id} · ${o.seed} <span class="chip ${o.ready ? 'active' : o.verdict === 'FIRE' ? 'fired' : ''}">${esc(o.stage)}</span></h2>
+      ${o.title ? `<p><b>${esc(o.title)}</b><br>${esc(o.sentence)}</p>` : '<p class="dim">No final concept yet.</p>'}
+      <p><button data-id="pm-${o.id}">${o.title ? 'See the concept · talk to' : 'Talk to'} ${esc(pm?.name || 'the manager')}</button></p></div>`
+  }).join('')
+}
+$('#options').addEventListener('click', e => { const id = e.target.closest('button')?.dataset.id; if (id) select(id, true) })
+
+// News: a project manager has written to you and you have not opened it yet; or the scouts' board changed.
+function renderNews(s) {
+  const closed = JSON.parse(localStorage.closedNews || '[]')
+  const fromPm = s.agents.filter(a => a.station === 'pm' && a.said > seen(a.id)).map(a => ({ id: a.id, team: a.team, name: a.name, text: a.lastText, bot: a.id }))
+  const other = s.news.filter(n => n.team === 'S' && !closed.includes(n.id)).map(n => ({ ...n, sites: true }))
+  const all = [...fromPm, ...other].slice(0, 4)
+  $('#news').innerHTML = all.map(n => `<div class="news" style="border-left-color:${CSS[n.team]}" data-bot="${n.sites ? '' : n.bot}" data-news="${n.sites ? n.id : ''}"><button data-x="1" aria-label="Close this note">×</button><b>${esc(n.name)}:</b> ${esc(n.text)}</div>`).join('')
+  document.title = (all.length ? `(${all.length}) ` : '') + 'The swarm, live'
+}
+$('#news').addEventListener('click', e => {
+  const card = e.target.closest('.news'); if (!card) return
+  if (card.dataset.news) { localStorage.closedNews = JSON.stringify([...JSON.parse(localStorage.closedNews || '[]'), card.dataset.news]); if (!e.target.dataset.x) open('/sites', '_blank') }
+  else if (e.target.dataset.x) localStorage['seen-' + card.dataset.bot] = Date.now() / 1000
+  else select(card.dataset.bot, true)
+  if (state) renderNews(state)
+})
+
+function renderPanel(s) {
+  const m = s.memory
+  $('#clock').textContent = `${new Date(s.now * 1000).toLocaleTimeString()} · ${s.agents.filter(a => a.status === 'working').length} bots working` + (m ? ` · machine memory ${m.commitGB} of ${m.limitGB} GB in use` : '')
+  const lock = $('#lock'), ok = s.approved
+  lock.className = 'lock' + (ok.length === 3 ? ' open' : '')
+  lock.textContent = ok.length ? `Approved to build: Option ${ok.join(', ')}. The others stay locked until you approve them.` : 'Build is locked. Nothing is built until you approve a concept.'
+  const open = new Set([...document.querySelectorAll('#teams details[open]')].map(d => d.dataset.team))
+  $('#teams').innerHTML = ['S', 'A', 'B', 'C'].map(t => {
+    const mine = s.agents.filter(a => a.team === t), n = k => mine.filter(a => a.status === k).length
+    const row = a => `<li><button data-id="${a.id}">${esc(a.name)}</button>${esc(a.role)}<span class="chip ${a.health || a.status}">${{ working: a.health, lost: 'cut off', done: 'finished', fired: 'fired' }[a.status]}</span>` +
+      (a.status === 'working' ? `<br><small>${span(s.now - a.start)} so far · last action ${span(s.now - a.last)} ago</small><br>${esc(a.doing)}` : '') + '</li>'
+    const rest = mine.filter(a => a.status !== 'working')
+    return `<h2><span class="dot" style="background:${CSS[t]}"></span>${ZONES[t].name} <small>${n('working')} working · ${n('done')} finished · ${n('fired')} fired · ${n('lost')} cut off</small></h2>
+      <ul>${mine.filter(a => a.status === 'working').map(row).join('') || '<li class="dim">Nobody is working here right now.</li>'}</ul>
+      ${rest.length ? `<details data-team="${t}" ${open.has(t) ? 'open' : ''}><summary>${rest.length} in the Work ended zone (finished, fired or cut off)</summary><ul>${rest.map(row).join('')}</ul></details>` : ''}`
+  }).join('')
+  $('#events').innerHTML = s.events.slice(0, 30).map(e => `<li class="${e.kind || ''}"><small>${clock(e.t)}</small><span><span class="dot" style="background:${CSS[e.team] || '#888'}"></span>${esc(e.text)}</span></li>`).join('')
+}
+$('#teams').addEventListener('click', e => { const id = e.target.closest('button')?.dataset.id; if (id) select(id, true) })
+
+const pop = $('#pop')
+let shown = { body: '', thread: '' }
+async function select(id, fly) {
+  selected = id
+  for (const b of bots.values()) b.el.classList.toggle('sel', b.a.id === id)
+  const bot = bots.get(id)
+  if (bot && fly) go(bot.pos.clone(), [0, 30, 16])
+  if (!id) return pop.close()
+  shown = { body: '', thread: '' }
+  $('#popbody').innerHTML = '<p class="dim">Opening.</p>'; $('#wholebox').innerHTML = ''; $('#thread').innerHTML = ''; $('#note').value = ''
+  pop.show(); await showDetail()
+}
+$('#close').onclick = () => select(null)
+addEventListener('keydown', e => { if (e.key === 'Escape' && selected && e.target.id !== 'note') select(null) })
+const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+$('#talk').addEventListener('submit', async e => {
+  e.preventDefault()
+  const text = $('#note').value.trim(); if (!text || !selected) return
+  $('#note').value = ''
+  await fetch('/say', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': '__TOKEN__' }, body: JSON.stringify({ to: selected, text }) })
+  showDetail()
+})
+$('#note').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#talk').requestSubmit() } })
+
+function managerBody(d) {
+  const o = d.option
+  return `
+    <h2 style="margin-top:0"><span class="dot" style="background:${CSS[d.team]}"></span>${esc(d.name)} <span class="chip active">project manager</span></h2>
+    <p>Option ${o.id} · ${o.seed}<br><small>${esc(d.model)}</small></p>
+    <p><span class="chip ${o.ready ? 'active' : o.verdict === 'FIRE' ? 'fired' : ''}">${esc(o.stage)}</span></p>
+    ${o.title ? `<h3>The concept: ${esc(o.title)}</h3><p class="big">${esc(o.sentence)}</p>
+      <h3>What a visitor finds out</h3><p class="report">${esc(o.revelation)}</p>
+      <p><button id="whole" type="button">See the whole concept</button> <a href="/concept/${o.id}" target="_blank">or open it in its own tab</a></p>
+      ${o.review ? `<h3>What the reviewer said (${o.verdict === 'KEEP' ? 'kept' : 'fired the director'})</h3><p class="report">${esc(o.review)}</p>` : ''}`
+      : `<p class="dim">No final concept yet. ${o.review ? 'The reviewer fired the last director: ' + esc(o.review) : ''}</p>`}
+    ${!o.mockups.length && o.looks.length ? `<h3>The preview so far: ${o.looks.length} rival looks (a reviewer picks one, then the full preview is built from it)</h3>
+      <div class="shots">${o.looks.map(k => `<a href="http://localhost:4180/round-2/${o.folder}/preview/${k}/" target="_blank"><img loading="lazy" src="/option/${o.id}/${k}/first.png" alt="First sight, ${k}">${k.replace('-', ' ')}: first sight · open it live</a><a href="/option/${o.id}/${k}/gesture.png" target="_blank"><img loading="lazy" src="/option/${o.id}/${k}/gesture.png" alt="The gesture half-way, ${k}">${k.replace('-', ' ')}: the gesture half-way</a>`).join('')}</div>` : ''}
+    ${o.mockups.length ? `<h3>The mockup</h3><div class="shots">${o.mockups.map(m => `<a href="/option/${o.id}/${m}" target="_blank"><img loading="lazy" src="/option/${o.id}/${m}" alt="Mockup frame"></a>`).join('')}</div>
+      <p><a href="http://localhost:4180/round-2/${o.folder}/preview/" target="_blank">Open the live preview</a></p>` : ''}
+    <p class="lock">${o.approved ? 'You approved this build.' : `Nothing is built before you approve. Tell ${esc(d.name)} below, or tell Claude in the chat.`}</p>`
+}
+function botBody(d) {
+  const working = d.status === 'working', word = { done: 'finished', lost: 'cut off', fired: 'fired', working: d.health }[d.status]
+  const when = working ? `Working for ${span(d.now - d.start)}, since ${hm(d.start)}. Last action ${span(d.now - d.last)} ago.`
+    : d.status === 'lost' ? `Worked ${span(d.last - d.start)}, from ${hm(d.start)} to ${hm(d.last)}, then was cut off or stopped before it could hand in a report.`
+    : `Worked ${span(d.last - d.start)}, from ${hm(d.start)} to ${hm(d.last)}.`
+  return `
+    <h2 style="margin-top:0"><span class="dot" style="background:${CSS[d.team]}"></span>${esc(d.name)} <span class="chip ${d.health || d.status}">${word}</span></h2>
+    <h3>Who it is</h3><p>${esc(d.role)} for ${esc(ZONES[d.team]?.name || 'this chat')}<br><small>${esc(d.model)}</small></p>
+    <h3>${working ? 'What it is doing' : 'What it did'}</h3><p>${when}</p>
+    ${working ? `<p>${esc(d.healthText)}</p><p><b>Now:</b> ${esc(d.doing)}</p>` : ''}
+    ${d.status === 'fired' ? `<h3>Why it was fired (${esc(d.firedBy)})</h3><p class="report">${esc(d.firedWhy || 'The review gives no reason.')}</p>` : ''}
+    ${d.report ? `<h3>Its own report</h3><p class="report">${esc(d.report)}</p>` : d.said ? `<h3>Its last words</h3><p class="report">${esc(d.said)}</p>` : ''}
+    ${d.shots ? `<h3>Sites it looked at: ${d.captured}. Picked: ${d.picked}. The newest:</h3><div class="shots">${d.shots.map(x => `<a href="/shots/${esc(x.file)}" target="_blank"><img loading="lazy" src="/shots/${esc(x.file)}" alt="">${esc(x.site)} · ${clock(x.t)}</a>`).join('')}</div>
+      <p><a href="/sites" target="_blank">Every site the scouts have looked at</a></p>` : ''}
+    ${d.calls.length ? `<h3>Its last ${d.calls.length} actions, newest first</h3><ol class="${d.calls.some(c => c.t) ? '' : 'notime'}">${d.calls.slice().reverse().map(c => `<li class="${c.waiting ? 'w' : ''}"><small>${c.t ? span(d.now - c.t) + ' ago' : ''}</small><span>${esc(c.text)}</span></li>`).join('')}</ol>` : ''}
+    ${d.files.length ? `<h3>Files it wrote lately</h3><p>${d.files.map(esc).join(' · ')}</p>` : ''}`
+}
+async function showDetail() {
+  if (!selected) return
+  const id = selected
+  let d
+  try { d = await (await fetch('/agent.json?id=' + encodeURIComponent(id))).json() } catch { return }
+  if (id !== selected || d.error) return
+  const manager = id.startsWith('pm-')
+  const body = manager ? managerBody(d) : botBody(d)
+  if (body !== shown.body) {   // redraw only when something changed, so reading and scrolling are not disturbed
+    shown.body = body; $('#popbody').innerHTML = body
+    const whole = $('#whole'); if (whole) whole.onclick = () => { $('#wholebox').innerHTML = $('#wholebox').innerHTML ? '' : `<iframe title="The whole concept" src="/concept/${d.option.id}"></iframe>` }
+  }
+  const pmName = state?.agents.find(a => a.id === 'pm-' + d.team)?.name
+  $('#chattitle').textContent = manager ? `Talk to ${d.name}` : `Write to ${d.name}`
+  $('#chathint').textContent = manager ? `${d.name} is a live agent on ${d.model.split(' ·')[0]} and answers in about a minute. Claude and the team see every note. Enter sends.`
+    : pmName ? `${d.name} cannot chat while it works, so ${pmName}, its project manager, answers for it. The note also goes to its team.` : 'Claude answers here when next awake.'
+  const thread = JSON.stringify([d.thread, d.pending])
+  if (thread !== shown.thread) {
+    const first = shown.thread === ''
+    shown.thread = thread
+    $('#thread').innerHTML = d.thread.map(m => `<li class="${m.who === 'You' ? 'me' : ''}"><b>${esc(m.who)}</b> <small>${hm(m.t)}</small>\n${esc(m.text)}</li>`).join('') + (d.pending ? `<li class="dim">${esc(manager ? d.name : pmName || 'Claude')} is reading and writing.</li>` : '')
+    if (!first) pop.scrollTop = pop.scrollHeight   // a new line arrived: show it. On opening, start at the top, at the concept
+  }
+  if (manager && d.thread.length) { localStorage['seen-' + id] = d.thread[d.thread.length - 1].t; if (state) renderNews(state) }
+}
+
+// Camera moves.
+let goal = null
+function go(target, offset) {
+  const back = Math.max(1, 1.5 / camera.aspect)   // step back on a narrow screen
+  goal = { target, pos: target.clone().add(new THREE.Vector3(offset[0], offset[1] * back, offset[2] * back)) }
+  if (reduce) { controls.target.copy(goal.target); camera.position.copy(goal.pos); goal = null }
+}
+function view(v) {
+  document.querySelectorAll('#hud button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v))
+  if (v === 'all') go(new THREE.Vector3(0, 0, 11), [0, 196, 60])
+  else if (v === 'top') go(new THREE.Vector3(0, 0, 11), [0, 206, .01])
+  else go(new THREE.Vector3(ZONES[v].x + (ZONES[v].focus?.[0] || 0), 0, ZONES[v].z + (ZONES[v].focus?.[1] || 0)), ZONES[v].view)
+}
+$('#hud').addEventListener('click', e => { const v = e.target.dataset?.view; if (v) view(v) })
+controls.addEventListener('start', () => { goal = null })
+$('#bubbles').addEventListener('change', e => labels.classList.toggle('nobubbles', !e.target.checked))
+
+// Click a bot on the floor: the nearest one within 24 pixels, since bots are small from above.
+const down = { x: 0, y: 0 }
+canvas.addEventListener('pointerdown', e => { down.x = e.clientX; down.y = e.clientY })
+canvas.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return   // that was a drag
+  const r = canvas.getBoundingClientRect()
+  let best = null, reach = 24
+  for (const b of bots.values()) { const d = Math.hypot(b.sx - (e.clientX - r.left), b.sy - (e.clientY - r.top)); if (d < reach) { best = b; reach = d } }
+  if (best) select(best.a.id)
+})
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix()
+}
+new ResizeObserver(resize).observe(stage); resize(); view('all')
+if (goal) { controls.target.copy(goal.target); camera.position.copy(goal.pos); goal = null }
+
+const v3 = new THREE.Vector3(), timer = new THREE.Clock()
+function frame() {
+  const dt = Math.min(.1, timer.getDelta()), t = timer.elapsedTime
+  if (goal) {
+    controls.target.lerp(goal.target, 1 - Math.exp(-dt * 5)); camera.position.lerp(goal.pos, 1 - Math.exp(-dt * 5))
+    if (camera.position.distanceTo(goal.pos) < .05) goal = null
+  }
+  controls.update()
+  labels.classList.toggle('far', camera.position.distanceTo(controls.target) > 110 * Math.max(1, 1.5 / camera.aspect))   // same step back as the views take on a narrow screen
+  const w = stage.clientWidth, h = stage.clientHeight
+  for (const bot of bots.values()) {
+    const a = bot.a, working = a.status === 'working', busy = working && a.health === 'active'
+    if (busy && !reduce && t > bot.next) { bot.wander.set((Math.random() - .5) * 2.2, 0, (Math.random() - .5) * 2.2); bot.next = t + 1.2 + Math.random() * 3 }
+    if (!busy) bot.wander.set(0, 0, 0)
+    v3.copy(bot.home).add(bot.wander).sub(bot.pos)
+    const far = v3.length(), stride = reduce ? far : Math.min(far, 9 * dt)
+    if (far > .01) { bot.pos.addScaledVector(v3, stride / far); bot.group.rotation.y = Math.atan2(v3.x, v3.z) }
+    const flat = a.status === 'fired' || a.status === 'lost'
+    bot.lean += ((flat ? Math.PI / 2 : 0) - bot.lean) * (reduce ? 1 : Math.min(1, dt * 4))
+    bot.upright.rotation.x = -bot.lean; bot.upright.position.y = flat ? .75 * bot.lean / (Math.PI / 2) : (far > .05 && !reduce ? Math.abs(Math.sin(t * 11 + bot.phase)) * .14 : 0)
+    bot.group.position.copy(bot.pos)
+    bot.tipMat.emissive.setHex(!working ? 0x000000 : a.health === 'waiting' ? 0xf2c94c : a.health === 'quiet' ? 0x8fb4ff : COLOR[a.team])
+    bot.tipMat.emissiveIntensity = working ? (reduce ? 1.4 : 1.3 + Math.sin(t * (busy ? 7 : 2) + bot.phase) * .9) : 0
+    v3.copy(bot.pos); v3.y = 1.4; v3.project(camera); bot.sx = (v3.x + 1) / 2 * w; bot.sy = (1 - v3.y) / 2 * h   // where its body is on screen, for clicks
+    v3.copy(bot.pos); v3.y = 4.3 * bot.group.scale.y; v3.project(camera)
+    const shown = v3.z < 1 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1
+    bot.el.style.visibility = shown ? '' : 'hidden'
+    if (shown) bot.el.style.transform = `translate(-50%,-100%) translate(${((v3.x + 1) / 2 * w).toFixed(1)}px,${((1 - v3.y) / 2 * h - (labels.classList.contains('far') ? 0 : bot.lift)).toFixed(1)}px)`
+  }
+  for (const bot of bots.values()) {
+    if (bot.news && !bot.beam) { bot.beam = new THREE.Mesh(new THREE.CylinderGeometry(.5, 1.3, 26, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xf2c94c, transparent: true, opacity: .3, side: THREE.DoubleSide, depthWrite: false })); bot.beam.position.y = 16; bot.group.add(bot.beam) }
+    if (bot.beam) { bot.beam.visible = !!bot.news; bot.beam.material.opacity = reduce ? .3 : .22 + Math.sin(t * 4) * .12 }
+  }
+  const sel = selected && bots.get(selected)
+  ring.visible = !!sel; if (sel) { ring.position.x = sel.pos.x; ring.position.z = sel.pos.z }
+  renderer.render(scene, camera)
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+
+async function poll() {
+  try {
+    const s = await (await fetch('/status.json', { cache: 'no-store' })).json()
+    if (s.error) throw new Error(s.error)
+    $('#lost').hidden = true; apply(s); showDetail()
+  } catch (e) { $('#lost').hidden = false; console.warn('status', e) }
+  setTimeout(poll, 3000)
+}
+poll()
+</script>
+<nav aria-label="The three sites" style="position:fixed;left:10px;bottom:10px;z-index:2147483000;display:flex;gap:2px;font:12px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:5px 6px"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

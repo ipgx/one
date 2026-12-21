@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Hundred-Year Afternoon · Preview</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face {font-family:Inter;src:url('../films/impactlens/assets/fonts/inter-var.woff2')}
+  * {box-sizing:border-box}
+  body {margin:0;background:#0b1417;color:#fff2d9;font:15px/1.45 Inter,Arial,sans-serif;overflow:hidden;user-select:none}
+  canvas {display:block;touch-action:none;cursor:ns-resize}
+  #instrument {position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .25s;
+    text-shadow:0 1px 4px #000;background:linear-gradient(transparent 72%,#030a0e99 86%,#04090ded)}
+  #instrument.ready {opacity:1}
+  button,a {color:inherit;font:inherit;pointer-events:auto;cursor:pointer;text-underline-offset:.32em}
+  button {background:none;border:0;padding:10px 0;text-shadow:inherit}
+  button:hover,button[aria-pressed=true],button:focus-visible {color:#ffd38e;text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:1px}
+  small,em,#action,.window {font:500 clamp(11px,1.32vh,15px)/1.5 Inter,Arial,sans-serif;letter-spacing:.125em;text-transform:uppercase;color:#f3cd95}
+  .mark {position:absolute;transform:translateY(-50%);display:flex;align-items:center;gap:6px;color:#fff9e8;
+    font:clamp(16px,1.95vh,22px) Georgia,serif;text-shadow:0 1px 2px #100802,0 0 4px #100802,0 0 8px #100802}
+  .mark:after {content:"";width:1.6vh;height:2px;background:currentColor;box-shadow:0 0 3px #1c0a00}
+  #nick {top:40%;left:calc(50% + 3.94vh);flex-direction:row-reverse;font-size:21px}
+  #mStop,#hStop {right:calc(50% + 3.94vh)}
+  #arrow {position:absolute;left:50%;top:54.8%;transform:translate(-50%,-50%);filter:drop-shadow(0 1px 2px #190c01) drop-shadow(0 0 3px #211401)}
+  #cue {position:absolute;bottom:4.7vh;left:50%;transform:translate(-50%,50%);white-space:nowrap;font:italic clamp(19px,min(1.69vw,2.83vh),34px) Georgia,serif;letter-spacing:.005em}
+  #back,#next {position:absolute;bottom:4.7vh;transform:translateY(50%);font:clamp(16px,2.1vh,23px) Georgia,serif}
+  #back {left:3.4vw}
+  #next {right:3.4vw}
+  #back:before,#next:after {font:1.04em Inter;content:"⟵";margin-right:12px;color:#efc994}
+  #next:after {content:"⟶";margin-right:0;margin-left:12px}
+  #action {margin-right:20px}
+  .strip {position:absolute;bottom:10.8vh;width:23vh;text-align:center;font-size:clamp(13px,1.63vh,18px)}
+  .strip:first-of-type {right:calc(50% + 2vh)}
+  .strip + .strip {left:calc(50% + 2vh)}
+  .strip em {display:inline-block;margin-left:.45em;letter-spacing:.025em;font-size:.96em;text-transform:none}
+  .strip span {font:clamp(15px,1.95vh,22px) Georgia,serif}
+  .strip b {display:flex;justify-content:space-between;margin:1.15vh auto .95vh;height:2px;background:#ffd894;box-shadow:0 0 6px #ca733550}
+  .strip b:before,.strip b:after {content:"";background:#fff2d9;height:8px;width:1px;margin-top:-3px}
+  #reading,#source,#tally,#origin {position:absolute;bottom:10.8vh}
+  #reading,#tally {left:3.4vw}
+  #reading button {font:clamp(17px,min(1.47vw,2.48vh),28px) Georgia;margin-right:1em}
+  #reading #restore {font:14px Inter;padding:0 0 0 1em}
+  #source,#origin {right:3.4vw;text-align:right;font-size:clamp(12px,1.48vh,17px);line-height:1.63;color:#e6ded0}
+  #yearline {font-size:clamp(12px,1.48vh,17px);color:#e6ded0;line-height:1.6}
+  #roads {position:absolute;bottom:10%;text-align:center;left:50%;transform:translateX(-50%);white-space:nowrap}
+  #roads button {margin:0 .8em;font:clamp(17px,2.3vh,28px) Georgia}
+  #count {font:clamp(17px,2.25vh,27px) Georgia;margin-top:.6vh}
+  .window {position:absolute;top:36%;transform:translateX(-50%);color:#fff1da;text-shadow:0 1px 3px #000,0 0 6px #000}
+  #one {left:calc(50% - 26.53vh)}
+  #eighteen {left:calc(50% + 26.53vh)}
+  #open {position:absolute;left:calc(50% - 4vh);padding:2vh 0 2vh 9vh;transform:translateY(-50%);font-size:clamp(13px,1.58vh,18px)}
+  #open:before {display:inline-block;width:4.3vh;height:1px;background:#ecc186;content:"";margin-right:1.2vh;vertical-align:middle}
+  #open:after {position:absolute;content:"";left:0;top:-6vh;width:8vh;height:16vh}
+  #open:hover {color:white}
+  #record {position:absolute;top:0;bottom:0;right:0;width:62%;background:#ebe2ce;color:#182328;text-shadow:none;pointer-events:auto;
+    padding:0 3.7vw;box-shadow:inset 4px 0 #ae8147,0 0 42px #0b0d0e69;user-select:text}
+  #record small {color:#674827}
+  #sheet {height:88%;display:flex;flex-direction:column;justify-content:center}
+  h1 {font:normal min(3.34vw,5.5vh)/1.08 Georgia,serif;margin:1.25vh 0 2.8vh;letter-spacing:-.035em}
+  #figure {display:block;align-self:center;line-height:0}
+  img {width:100%;max-height:43vh;object-fit:contain}
+  #caption {display:flex;justify-content:space-between;align-items:baseline;margin-top:1.24vh;font-size:clamp(13px,1.65vh,19px)}
+  #check {border-top:1px solid #5e493b69;padding-top:2.2vh;margin-top:2.6vh;font-size:clamp(14px,1.8vh,21px)}
+  #check p {font:clamp(18px,2.55vh,31px) Georgia;margin:.75vh 0 2vh}
+  #credit {display:flex;justify-content:space-between;align-items:baseline;color:#65401a}
+  #record:not([hidden]) ~ #cue {left:41.7%;transform:translateY(50%);color:#24201d;text-shadow:none;font-size:min(1.58vw,2.56vh)}
+  #record:not([hidden]) ~ #next,#record:not([hidden]) ~ #next * {color:#4f361d;text-shadow:none}
+  #record:not([hidden]) ~ #next:after {color:#4f361d}
+</style>
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas aria-label="A coast made of driving. Drag upward to count hours, downward to count miles."></canvas>
+<div id="instrument" inert>
+  <div id="water">
+    <span class="mark" id="hStop"></span>
+    <span class="mark" id="nick">½</span>
+    <span class="mark" id="mStop"></span>
+    <svg id="arrow" width="32" height="44" viewBox="0 0 32 44" aria-hidden="true">
+      <path d="M5 16 L16 5 27 16 M16 5 V40" fill="none" stroke="#fff6da" stroke-width="2"/>
+    </svg>
+    <section class="strip">US 441 <em></em><b></b><span></span></section>
+    <section class="strip">Oakland Ave <em></em><b></b><span></span></section>
+    <div id="reading">
+      <small id="speed"></small><button id="restore">Restore 40 mph</button><br>
+      <button id="miles">Miles <span id="mShare"></span></button><button id="hours">Hours <span id="hShare"></span></button>
+      <div id="yearline">One model afternoon · <span id="total"></span><br><span id="years"></span></div>
+    </div>
+    <div id="source"><small>CFRPM v7 · 2025 PM model</small><br>Hours include free running.<br>Another run overestimated peak hours.<br>Imagined coast · simulated light</div>
+  </div>
+  <div id="behind" hidden>
+    <span class="window" id="one">Window 1</span><span class="window" id="eighteen">Window 18</span>
+    <div id="tally"><small id="regional"></small><div id="count"></div></div>
+    <div id="roads">
+      <small>Group the same afternoon by distance from</small><br>
+      <button>Kennedy Blvd</button><button>US 441</button><button>US 1</button><button>SR 436</button>
+    </div>
+    <div id="origin"><small>CFRPM v7 · 2025 PM model</small><br>Each fold holds a year, except the last.</div>
+    <button id="open">Kennedy Boulevard · zone revisions ↗</button>
+  </div>
+  <article id="record" hidden>
+    <div id="sheet">
+      <small>Zone revisions · Eatonville and Maitland, Florida</small>
+      <h1>Kennedy Boulevard widening</h1>
+      <a id="figure" href="../assets/figures/kennedy-blvd/02-taz-revisions-l.jpg">
+        <img src="../assets/figures/kennedy-blvd/02-taz-revisions-l.jpg" alt="Before and after the traffic analysis zone revisions. The revised model on the right adds centroids 4869 through 4872.">
+      </a>
+      <div id="caption"><span>Fig. 2 &nbsp; Existing and revised traffic analysis zones</span><small>July 2026 draft</small></div>
+      <div id="check">Model error against traffic counts at 23 stations
+        <p>Areawide percent RMSE &nbsp; 26.64% → 21.96%</p>
+        <div id="credit"><a href="../plain.html#about">Parag Gupta, PTP, RSP1</a><a href="../plain.html#kennedy-blvd">Read the study ↗</a></div>
+      </div>
+    </div>
+  </article>
+  <div id="cue" aria-live="polite"></div>
+  <button id="back">Back</button>
+  <button id="next"><span id="action"></span>Next</button>
+</div>
+<script type="module" src="./water.js"></script>
+<nav aria-label="The three sites" style="position:fixed;left:10px;bottom:10px;z-index:2147483000;display:flex;gap:2px;font:12px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:5px 6px"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

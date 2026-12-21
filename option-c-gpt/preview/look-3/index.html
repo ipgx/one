@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Hundred-Year Afternoon · Water</title>
+<link rel="icon" href="data:,">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#10181a;color:#fff3dc;font:15px/1.4 "Segoe UI",sans-serif;overflow:hidden;user-select:none}
+  canvas{display:block;touch-action:none;cursor:grab;outline-offset:-3px}
+  canvas:active{cursor:grabbing}
+  #reading{opacity:0;transition:opacity .45s;pointer-events:none;text-shadow:0 1px 5px #000,0 1px 12px #080907}
+  .ready #reading{opacity:1}
+  #nick{position:absolute;top:37%;left:calc(50% + 5.4vh);transform:translateY(-50%);font:21px Georgia;color:white;display:flex;align-items:center;text-shadow:0 1px 3px #170b00,0 0 6px #341e10}
+  #nick:before{content:"";width:1.8vh;height:2px;background:white;margin-right:7px;box-shadow:0 1px 2px #201000}
+  #legend{position:absolute;inset:auto 0 0;padding:12vh 0 1.8vh;text-align:center;background:linear-gradient(transparent,rgba(4,9,11,.52) 53%,rgba(3,8,10,.96))}
+  #call{font:clamp(19px,min(1.73vw,2.86vh),36px) Georgia;letter-spacing:.01em;margin:0 0 .7vh;min-height:1.2em}
+  #detail{margin:.45vh 0;font-size:15px;letter-spacing:.01em;color:#fff3dc}
+  #source{font-size:12px;color:#d6cdbc;min-height:1.4em;letter-spacing:.02em}
+  .rate{position:absolute;bottom:12vh;font-size:17px;line-height:1.7}
+  .rate b{font:14px "Segoe UI",sans-serif;color:#ffd8a1;font-variant-numeric:tabular-nums}
+  .rate:first-child{right:82%;text-align:right}
+  .rate:nth-child(2){left:82%;text-align:left}
+  .strip{display:block;background:#ffebbc;box-shadow:0 0 6px #f19341;margin:1.1vh 0 .5vh;height:2px;outline:1px solid #5c3c2288}
+  .strip:before,.strip:after{content:"";display:block;height:8px;margin-top:-3px;width:1px;background:#fff4d3;float:left}
+  .strip:after{float:right}
+  .rate:first-child .strip{margin-left:auto}
+  button{font:inherit;pointer-events:auto;cursor:pointer;background:none;border:0;color:inherit;text-shadow:inherit;padding:9px 14px;letter-spacing:.12em;text-transform:uppercase;font-size:13px}
+  button[aria-pressed=true]{color:#ffcf84;text-decoration:underline;text-underline-offset:.45em}
+  #rail{display:inline-block;vertical-align:middle;width:11vh;height:1px;background:#c89d62;position:relative}
+  #rail:after{position:absolute;content:"";width:7px;height:7px;transform:translate(-50%,-50%) rotate(45deg);left:var(--t);background:#ffecba}
+  #arrows{position:absolute;top:55%;left:50%;transform:translateX(-50%);filter:drop-shadow(0 1px 2px #120d05) drop-shadow(0 0 3px #251609)}
+  .moved #arrows{display:none}
+</style>
+<script type="importmap">{"imports":{"three":"../../vendor/three/build/three.module.js"}}</script>
+<canvas tabindex="0" role="slider" aria-label="Pull the light up to count hours" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+<div id="reading" aria-hidden="true" inert>
+  <span id="nick">½</span>
+  <svg id="arrows" width="32" height="43" viewBox="0 0 32 43" fill="none" stroke="#fff4d9" stroke-width="1.7"><path d="M6 16L16 6L26 16M16 6V39"/></svg>
+  <div id="legend">
+    <div class="rate">US 441<br><b></b><i class="strip"></i></div>
+    <div class="rate">Oakland Ave<br><b></b><i class="strip"></i></div>
+    <p id="call"></p>
+    <button aria-pressed="true">Miles</button><i id="rail"></i><button aria-pressed="false">Hours</button>
+    <div id="detail"></div>
+    <div id="source"></div>
+  </div>
+</div>
+<script type="module" src="./water.js"></script>
+</html>
+<nav aria-label="The three sites" style="position:fixed;left:10px;bottom:10px;z-index:2147483000;display:flex;gap:2px;font:12px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:5px 6px"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav>

@@ -1,0 +1,102 @@
+12-20 14:16 === run started
+12-20 14:16 start  r1 (try 1)
+12-20 14:16 start  r2 (try 1)
+12-20 14:16 start  r3 (try 1)
+12-20 14:16 start  r4 (try 1)
+12-20 14:16 start  r5 (try 1)
+12-20 14:16 start  r6 (try 1)
+12-20 14:19 FAILED r2 (try 1): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:19 FAILED r1 (try 1): "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "if ((Get-Process -Id 1812 -ErrorAction SilentlyContinue).StartTime.ToString('HH:mm:ss') -eq '14:18:52') { Stop-Process -Id 1812 } ; Get-ChildItem -LiteralPath 'C:\\Program Files\\Google\\Chrome\\Application' -Name | Select-Object -First 10; Get-ChildItem Env:CHROME -ErrorAction SilentlyContinue" in ~\Documents\Projects_2026\Archive\100X\Portfolio-Website-Biomorphic\round-2\option-c-gpt
+12-20 14:19 start  r2 (try 2)
+12-20 14:19 start  r1 (try 2)
+12-20 14:21 FAILED r1 (try 2): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:21 FAILED r2 (try 2): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:23 FAILED r3 (try 1): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:23 start  r3 (try 2)
+12-20 14:23 FAILED r3 (try 2): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:25 FAILED r6 (try 1): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:25 start  r6 (try 2)
+12-20 14:26 FAILED r4 (try 1): note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+12-20 14:26 start  r4 (try 2)
+12-20 14:33 done   r5
+12-20 14:40 done   r6
+12-20 14:42 done   r4
+12-20 14:42 STOPPED: r1 did not finish
+12-20 14:45 === run started
+12-20 14:45 start  r1 (try 1)
+12-20 15:02 done   r1
+12-20 15:02 start  r2 (try 1)
+12-20 15:17 done   r2
+12-20 15:17 start  r3 (try 1)
+12-20 15:32 done   r3
+12-20 15:32 start  concept-mathematician (try 1)
+12-20 15:40 done   concept-mathematician
+12-20 15:40 start  concept-architect (try 1)
+12-20 15:49 done   concept-architect
+12-20 15:49 start  concept-dramatist (try 1)
+12-20 15:57 done   concept-dramatist
+12-20 15:57 start  director (try 1)
+12-20 16:08 === stage direct started
+12-20 16:08 start  gate-concepts-1 (try 1)
+12-20 16:14 done   gate-concepts-1
+12-20 16:14 gate   concepts-1: VERDICT MATHEMATICIAN: KEEP;VERDICT ARCHITECT: KEEP;VERDICT DRAMATIST: KEEP
+12-20 16:14 start  director (try 1)
+12-20 16:17 SUPERVISOR overruled gate concepts-1: all three concept writers fired (see reviews/concepts-1.md)
+12-20 16:17 === stage direct started
+12-20 16:17 gate   concepts-1: VERDICT MATHEMATICIAN: FIRE;VERDICT ARCHITECT: FIRE;VERDICT DRAMATIST: FIRE
+12-20 16:17 start  concept-heretic (try 1)
+12-20 16:29 FAILED concept-heretic (try 1): Get-ChildItem -LiteralPath concepts,Delte_This/fired,reviews -ErrorAction SilentlyContinue | Select-Object Directory,Nam
+12-20 16:31 start  concept-heretic (try 2)
+12-20 18:05 === machine crashed at 16:50 and restarted; runner relaunched
+12-20 18:05 === stage direct started
+12-20 18:05 gate   concepts-1: VERDICT MATHEMATICIAN: FIRE;VERDICT ARCHITECT: FIRE;VERDICT DRAMATIST: FIRE
+12-20 18:05 start  concept-heretic (try 1)
+12-20 18:18 done   concept-heretic
+12-20 18:18 start  concept-naturalist (try 1)
+12-20 18:34 done   concept-naturalist
+12-20 18:34 start  concept-composer (try 1)
+12-20 18:50 done   concept-composer
+12-20 18:50 start  gate-concepts-2 (try 1)
+12-20 19:03 done   gate-concepts-2
+12-20 19:03 gate   concepts-2: VERDICT HERETIC: KEEP;VERDICT NATURALIST: KEEP;VERDICT COMPOSER: FIRE
+12-20 19:03 start  concept-stranger (try 1)
+12-20 19:25 done   concept-stranger
+12-20 19:25 start  director (try 1)
+12-20 19:42 done   director
+12-20 19:42 start  red-team (try 1)
+12-20 19:53 done   red-team
+12-20 19:53 start  director-final (try 1)
+12-20 20:09 done   director-final
+12-20 20:09 start  gate-direction-1 (try 1)
+12-20 20:18 done   gate-direction-1
+12-20 20:18 gate   direction-1: VERDICT: KEEP
+12-20 20:18 gate   direction-1: VERDICT: KEEP
+12-20 20:45 === stage preview started
+12-20 20:45 start  preview (try 1)
+12-20 20:47 FAILED preview (try 1): 2026-12-21T01:45:49.072158Z ERROR codex_memories_write::phase2: Phase 2 no changes
+12-20 20:47 SUPERVISOR paused the preview: the owner wants to approve the concept first
+12-20 20:49 start  preview (try 2)
+12-20 20:55 SUPERVISOR paused the preview again: its runner had restarted it; stopped for good until the owner approves the concept
+12-20 21:00 === stage preview started
+12-20 21:00 start  pv-data (try 1)
+12-20 21:05 done   pv-data
+12-20 21:05 start  pv-look-1 (try 1)
+12-20 21:05 start  pv-look-2 (try 1)
+12-20 21:05 start  pv-look-3 (try 1)
+12-20 21:21 done   pv-look-2
+12-20 21:24 done   pv-look-1
+12-20 21:27 done   pv-look-3
+12-20 21:27 start  pv-gate-look (try 1)
+12-20 21:35 done   pv-gate-look
+12-20 21:35 start  pv-build (try 1)
+12-20 21:52 done   pv-build
+12-20 21:52 start  pv-juror (try 1)
+12-20 21:52 start  pv-tester (try 1)
+12-20 22:00 done   pv-juror
+12-20 22:03 done   pv-tester
+12-20 22:03 start  gate-preview-1 (try 1)
+12-20 22:12 done   gate-preview-1
+12-20 22:12 gate   preview-1: VERDICT: KEEP
+12-20 22:12 start  pv-fix (try 1)
+12-20 22:23 done   pv-fix
+12-20 22:23 === stage preview DONE
