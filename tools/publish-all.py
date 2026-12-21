@@ -24,8 +24,8 @@ PRIVATE = (r'USER', r'@gmail', r'\b(?:\d{1,3}\.){3}\d{1,3}\b(?!\s*(?:mi|km|mph|%
 NEVER = ('OWNER-MESSAGES.md', 'OWNER-REPLIES.md', 'chat.jsonl', '.token', 'announced.txt')   # files that must not be staged at all
 ALLOWED_IPS = ('127.0.0.1', '0.0.0.0')
 
-PILL = ('<nav aria-label="The three sites" style="position:fixed;left:10px;bottom:10px;z-index:2147483000;display:flex;gap:2px;font:12px/1 system-ui,sans-serif;'
-        'background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:5px 6px">'
+PILL = ('<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;'
+        'background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center">'
         + ''.join(f'<a href="{SITES[k]}" title="{NAMES[k][1]}" style="color:#fff;text-decoration:none;padding:3px 7px">{t}</a>' for k, t in (('zero', 'ZERO'), ('zero-point-one', '0.1'), ('one', 'ONE'))) + '</nav>')
 
 
@@ -40,10 +40,10 @@ def take(src, dst):
     if not src.exists(): return 0
     if src.is_dir():
         return sum(take(p, dst / p.name) for p in sorted(src.iterdir()) if p.name not in SKIP and not p.name.endswith('.log'))
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.parent.mkdir(parents=True, exist_ok=True); WROTE.add(dst)
     if src.suffix.lower() in TEXT:
         dst.write_bytes(scrub(src.read_text(encoding='utf-8', errors='replace')).encode('utf-8'))
-    else: shutil.copy2(src, dst)
+    elif not dst.exists() or dst.stat().st_size != src.stat().st_size or dst.stat().st_mtime < src.stat().st_mtime: shutil.copy2(src, dst)
     return 1
 
 
@@ -53,7 +53,7 @@ def pill(root):
     for p in root.rglob('*.html'):
         if p.parent == root: continue                     # the hub has the full bar instead
         t = p.read_text(encoding='utf-8', errors='replace')
-        if 'aria-label="The three sites"' in t: continue
+        if 'aria-label="The three sites"' in t: t = re.sub(r'<nav aria-label="The three sites".*?</nav>', '', t, flags=re.S)
         i = t.lower().rfind('</body>')
         p.write_bytes((t[:i] + PILL + t[i:] if i >= 0 else t + PILL).encode('utf-8')); n += 1
     return n
@@ -83,15 +83,23 @@ ul{{padding-left:20px;margin:6px 0}}
 </main></body></html>'''
 
 
+WROTE = set()
+
+
 def fresh(name):
-    """An empty staging folder that keeps its git history: retired contents are moved aside, never deleted."""
+    """The staging folder, kept in place with its git history. Files written in this run are remembered; settle() moves the rest aside."""
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)
-    old = [p for p in d.iterdir() if p.name != '.git']
-    if old:
-        bin_ = OUT / 'Delte_This' / f'{name}-{time.strftime("%H%M%S")}'; bin_.mkdir(parents=True)
-        for p in old: shutil.move(str(p), bin_ / p.name)
+    WROTE.clear()
     return d
+
+
+def settle(d):
+    """Move aside (never delete) whatever is in the staging folder but was not written in this run."""
+    stale = [p for p in d.rglob('*') if p.is_file() and '.git' not in p.relative_to(d).parts and p not in WROTE]
+    for p in stale:
+        to = OUT / 'Delte_This' / d.name / p.relative_to(d); to.parent.mkdir(parents=True, exist_ok=True); shutil.move(str(p), to)
+    return len(stale)
 
 
 def zero_point_one():
@@ -116,7 +124,8 @@ def zero_point_one():
         f'- Live: {SITES["zero-point-one"]}\n- Round 2 (the previews and how they were made): {SITES["one"]}\n- The reference board: {SITES["zero"]}\n\n'
         '| Folder | Built by |\n|---|---|\n' + ''.join(f'| `{f}/` | {m} |\n' for f, _, _, m in OPTIONS) + '\n`BRIEF.md` is the brief the designers were given. `graph/` holds a knowledge graph of the three builds.\n').encode('utf-8'))
     (d / '.nojekyll').write_bytes(b'')
-    return d, n, pill(d)
+    WROTE.update({d / 'index.html', d / 'README.md', d / '.nojekyll'})
+    return d, n, pill(d), settle(d)
 
 
 def concept(folder):
@@ -173,7 +182,8 @@ def one():
           '`BRIEF.md` is the brief, `prompts/` holds every role\'s instructions, `PROCESS.md` tells how the round ran, `references/` is the ranked board, `tools/` and `swarm-view/` are the scripts that ran it.\n\n'
           'Left out on purpose: raw agent logs, scratch and retired files, the owner\'s private notes to the teams, and screenshots that show the capture machine\'s location.\n').encode('utf-8'))
     (d / '.nojekyll').write_bytes(b'')
-    return d, n, pill(d)
+    WROTE.update({d / 'index.html', d / 'README.md', d / '.nojekyll'})
+    return d, n, pill(d), settle(d)
 
 
 def private(root):
@@ -193,10 +203,10 @@ def private(root):
 
 if __name__ == '__main__':
     for build in (zero_point_one, one):
-        d, n, pills = build()
+        d, n, pills, stale = build()
         size = sum(p.stat().st_size for p in d.rglob('*') if p.is_file() and '.git' not in p.parts)
         big = [f'{p.relative_to(d)} {p.stat().st_size >> 20} MB' for p in d.rglob('*') if p.is_file() and p.stat().st_size > 45_000_000]
-        print(f'{d.name}: {n} files, {size >> 20} MB, corner links on {pills} pages; files over 45 MB: {big}')
+        print(f'{d.name}: {n} files, {size >> 20} MB, corner links on {pills} pages, {stale} stale files moved aside; files over 45 MB: {big}')
         if '--check' in sys.argv:
             hits = private(d)
             print(f'  private-text check: {len(hits)} hit(s)'); [print('   ', h[:230]) for h in hits[:14]]
