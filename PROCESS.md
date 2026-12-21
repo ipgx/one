@@ -67,8 +67,8 @@ This section is rewritten when the state changes.
 
 | Option | Concept | Preview | Build |
 |---|---|---|---|
-| A | Still being chosen | Starts when the director's concept is written | Not started |
-| B | "Repose", written by the replacement director; under review | Being made | Not started |
-| C | "The Hundred-Year Afternoon", kept by the reviewer | Made; kept by the reviewer; fixes in hand | Not started |
+| A | "Grown once, over water", written by the director; red team and review under way | Being made | Not started |
+| B | "Repose", by the replacement director; kept by the reviewer with nine required fixes | Three rival looks made; the reviewer is choosing; the full preview follows | Not started |
+| C | "The Hundred-Year Afternoon", kept by the reviewer | Made, reviewed and fixed | Not started |
 
 No option has been built. The builds wait for the owner's approval.

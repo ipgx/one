@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Repose, look 3: one grain against the whole morning</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+@font-face{font-family:JBM;src:url(../../films/nli/assets/fonts/JetBrainsMono-400.woff2) format("woff2")}
+html,body{margin:0;height:100%;background:#06080c;overflow:hidden;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.scrim{position:fixed;left:0;right:0;bottom:0;height:34vh;pointer-events:none;background:linear-gradient(to top,rgba(5,7,11,.62),rgba(5,7,11,.28) 45%,rgba(5,7,11,0))}
+#count{position:fixed;left:40px;bottom:34px;font:400 13px/1 JBM,ui-monospace,monospace;letter-spacing:.06em;color:#ece6db;opacity:0;transition:opacity 1.6s}
+#sig{position:fixed;right:40px;bottom:31px;font:400 15px/1.2 "Sitka Text",Charter,"Iowan Old Style",Georgia,serif;color:#ece6db;opacity:0;transition:opacity 1.6s}
+#line{position:fixed;left:40px;bottom:70px;max-width:34em;font:400 20px/1.42 "Sitka Text",Charter,"Iowan Old Style",Georgia,serif;color:#f7f2e9;opacity:0;transition:opacity .7s ease-out;text-shadow:0 0 14px rgba(8,10,16,.7),0 1px 2px rgba(8,10,16,.6)}
+#line small{display:block;margin-top:7px;font:400 12px/1.5 JBM,ui-monospace,monospace;color:#d9d1c3}
+#fake{position:fixed;left:0;right:0;top:12px;text-align:center;font:400 11px/1.4 JBM,ui-monospace,monospace;color:rgba(248,244,236,.78);text-shadow:0 0 6px rgba(20,22,30,.75),0 0 2px rgba(20,22,30,.9);pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-hidden="true"></canvas>
+<div class="scrim"></div>
+<div id="count"></div>
+<div id="sig">Parag Gupta, PTP, RSP1</div>
+<div id="line" role="status" aria-live="polite"></div>
+<div id="fake">Sketch, look 3. Computed from preview/data: the land, the grains, the trip. Drawn: sky, haze, sand texture, the dawn's even front, the grains' heap. Height: 1 km of price is drawn 0.6745 km (tan 34°).</div>
+<script type="importmap">{"imports":{"three":"../../vendor/three/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { loadData, heightAt } from '../data/load.js';
+
+const { land, world } = await loadData();
+const V = land.vertical, BOX = land.box, TB = land.tile.box, PL = world.places, K = PL.K, HOME = world.home;
+const lerp = (a, b, t) => a + (b - a) * t, clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;   // cubic in-out, as the concept's camera curve
+const DEG = Math.PI / 180;
+
+// ---------- the land on the CPU (same formula as the GPU pass; used for the camera, the grain and its trip) ----------
+const maskF = { n: land.mask.n, data: Float32Array.from(land.mask.data) };
+const F = land.fields, T01 = land.tile.fields.base01;
+const S = { rung: 4, dawnT: 0 };                                                  // rung 0..4 = beta 0.1, 0.2, 0.5, 1, 2
+const seaAt = r => lerp(F.base01.landMin, F.base2.landMin, r / 4);
+function heldAt(x, y) { let m = 1e9, a = 0; for (let j = 0; j < K; j++) { const h = Math.hypot(x - PL.x[j], y - PL.y[j]) - PL.g2[j]; if (h < m) { m = h; a = j; } } return [m, a]; }
+function priceAt(x, y) {
+  x = clamp(x, BOX.x0, BOX.x1); y = clamp(y, BOX.y0, BOX.y1);
+  const tf = 1.5 + (BOX.x1 - x) / 33.9, [h2] = heldAt(x, y), H2 = h2 * ss(tf, tf + 1.5, S.dawnT), r = S.rung;
+  let H = H2;
+  if (r < 3.999) {
+    const g01 = heightAt(F.base01, BOX, x, y), ux = (x - TB.x0) / 16, uy = (y - TB.y0) / 16;
+    const w = ss(.2, 1, Math.min(ux, 1 - ux, uy, 1 - uy) * 16);
+    const H01 = w > 0 ? lerp(g01, heightAt(T01, TB, x, y), w) : g01;
+    const H02 = heightAt(F.base02, BOX, x, y), H05 = heightAt(F.base05, BOX, x, y), H1 = heightAt(F.base1, BOX, x, y);
+    H = r < 1 ? lerp(H01, H02, r) : r < 2 ? lerp(H02, H05, r - 1) : r < 3 ? lerp(H05, H1, r - 2) : lerp(H1, H2, r - 3);
+  }
+  return lerp(seaAt(r), H, ss(.35, .65, heightAt(maskF, BOX, x, y)));
+}
+const zAt = (x, y) => priceAt(x, y) * V;
+
+// ---------- renderer ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+renderer.autoClear = false;
+
+const tex = (data, n, w = n, filter = THREE.LinearFilter, fmt = THREE.RedFormat) => {
+  const t = new THREE.DataTexture(data, w, n, fmt, THREE.FloatType);
+  t.minFilter = t.magFilter = filter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
+};
+const fieldTex = f => tex(f.data, f.n);
+const placesData = new Float32Array(K * 4);
+for (let j = 0; j < K; j++) placesData.set([PL.x[j], PL.y[j], PL.g2[j], 0], 4 * j);
+const tPlaces = tex(placesData, 1, K, THREE.NearestFilter, THREE.RGBAFormat);
+const tLabel = tex(Float32Array.from(land.label.data), land.label.n, land.label.n, THREE.NearestFilter);
+const box4 = b => new THREE.Vector4(b.x0, b.x1, b.y0, b.y1);
+
+const mkRT = n => new THREE.WebGLRenderTarget(n, n, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
+const rtG = mkRT(2048), rtD = mkRT(1024);
+
+// ---------- shared GLSL ----------
+const COMMON = /* glsl */`
+uniform sampler2D tG; uniform sampler2D tD;
+uniform vec4 uBoxG; uniform vec4 uBoxD;
+uniform float uV;
+uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uSkyAmb; uniform vec3 uCam;
+uniform float uFog;
+uniform sampler2D tLabel; uniform sampler2D tPlaces; uniform float uDawnT; uniform float uW;
+vec2 uvG(vec2 p){ return clamp((p - uBoxG.xz) / (uBoxG.yw - uBoxG.xz), 0.0, 1.0); }
+vec2 uvD(vec2 p){ return (p - uBoxD.xz) / (uBoxD.yw - uBoxD.xz); }
+bool inD(vec2 p){ vec2 u = uvD(p); return u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0; }
+float hG(vec2 p){ return texture(tG, uvG(p)).r; }
+float hD(vec2 p){ return texture(tD, uvD(p)).r; }
+float hAny(vec2 p){ return inD(p) ? hD(p) : hG(p); }
+float rAny(vec2 p){ return inD(p) ? texture(tD, uvD(p)).g : texture(tG, uvG(p)).g; }
+// the held land exactly: min over places of (|x - c_j| - g_j) (CHECK.md 3); g returns its slope, a unit vector
+float heldA(vec2 p, out vec2 g){
+  p = clamp(p, uBoxG.xz, uBoxG.yw);
+  ivec2 c = ivec2(floor((p - uBoxG.xz) / (uBoxG.yw - uBoxG.xz) * 256.0));
+  float best = 1e9; vec2 cb = p + vec2(1.0, 0.0);
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++){
+    int j = int(texelFetch(tLabel, clamp(c + ivec2(dx, dy), ivec2(0), ivec2(255)), 0).r + 0.5);
+    vec4 P = texelFetch(tPlaces, ivec2(j, 0), 0);
+    float h = length(p - P.xy) - P.z;
+    if (h < best){ best = h; cb = P.xy; }
+  }
+  float tf = 1.5 + (uBoxG.y - p.x) / 33.9, o = smoothstep(tf, tf + 1.5, uDawnT);
+  g = o * normalize(p - cb + 1e-6);
+  return best * o;
+}
+// the land where precision matters (near shadow casters, shading): the cones exactly, mixed as the field is
+float hExact(vec2 p){ if (uW <= 0.0) return hAny(p); vec2 g; return mix(rAny(p), heldA(p, g), uW); }
+
+// a dawn sky: cool zenith, warm horizon toward the sun, the earth's shadow and its pink belt opposite
+vec3 sky(vec3 d){
+  d = normalize(d);
+  float h = max(d.z, 0.0), mu = dot(d, uSun);
+  vec2 ds = normalize(uSun.xy + 1e-6);
+  float tow = clamp(0.5 + 0.5 * dot(normalize(d.xy + 1e-6), ds), 0.0, 1.0);   // unclamped, rounding past ±1 made pow() NaN on one azimuth
+  float day = smoothstep(-0.10, 0.22, uSun.z);
+  vec3 zen = mix(vec3(0.010, 0.020, 0.058), vec3(0.042, 0.105, 0.310), day);
+  vec3 hS = mix(vec3(0.46, 0.21, 0.10), vec3(1.25, 0.74, 0.40), day);
+  vec3 hA = mix(vec3(0.05, 0.065, 0.12), vec3(0.28, 0.38, 0.62), day);
+  vec3 hor = mix(hA, hS, pow(tow, 2.6));
+  float g = pow(h, 0.38);
+  vec3 c = mix(hor, zen, g);
+  float low = 1.0 - smoothstep(0.03, 0.24, uSun.z);
+  float anti = pow(1.0 - tow, 1.6);
+  c += vec3(0.13, 0.06, 0.08) * anti * low * smoothstep(0.02, 0.07, h) * (1.0 - smoothstep(0.10, 0.26, h));
+  c *= 1.0 - 0.35 * anti * low * (1.0 - smoothstep(0.0, 0.05, h));
+  float m = max(mu, 0.0);
+  c += vec3(1.0, 0.52, 0.24) * (pow(m, 5.0) * 0.40 + pow(m, 90.0) * 0.45) * (1.0 - 0.75 * g) * (0.3 + 0.7 * day);
+  c += vec3(1.0, 0.82, 0.6) * pow(m, 2400.0) * 3.0;
+  c += vec3(70.0, 48.0, 28.0) * smoothstep(0.999982, 0.999992, mu);
+  return c;
+}
+vec3 haze(vec3 vd){ return sky(vec3(vd.xy, 0.004)); }       // the sky's own colour at the horizon, so far land melts into it
+// aerial perspective: exponential fog thicker near the low land
+vec3 aerial(vec3 col, vec3 P){
+  vec3 dv = P - uCam; float dist = length(dv); vec3 vd = dv / dist;
+  const float Hs = 14.0, z0 = -5.0;
+  float a = exp(-(uCam.z - z0) / Hs), b = exp(-(P.z - z0) / Hs), dz = P.z - uCam.z;
+  float od = uFog * dist * (abs(dz) > 1e-3 ? Hs * (a - b) / dz : a);
+  vec2 out2 = max(max(uBoxG.xz - P.xy, P.xy - uBoxG.yw), 0.0);
+  od += 0.08 * length(out2);                                   // past the model's edge the land dissolves into the haze
+  float T = exp(-od);
+  vec3 f = haze(vd) + uSunCol * 0.10 * pow(max(dot(vd, uSun), 0.0), 6.0);
+  return col * T + f * (1.0 - T);
+}
+// the land is 1-Lipschitz in price (the theorem), so its drawn slope is at most uV: a ray toward the sun that is d above it
+// cannot meet it sooner than d / (uV cos(alt) - sin(alt)). Safe steps, fine near crests: crisp, correct shadows.
+float shadowMarch(vec3 P){
+  float rate = max(uV * sqrt(max(1.0 - uSun.z * uSun.z, 0.0)) - uSun.z, 0.03);
+  float res = 1.0, t = 0.006;
+  for (int i = 0; i < 80; i++){
+    vec3 q = P + uSun * t;
+    float d = q.z - (t < 14.0 ? hExact(q.xy) : hAny(q.xy)) * uV;
+    res = min(res, 55.0 * d / t);
+    if (res < -0.01 || t > 160.0) break;
+    t += clamp(0.85 * d / rate, 0.006 + 0.01 * t, 9.0);
+  }
+  return smoothstep(0.0, 1.0, res);
+}
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y); }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+`;
+const commonUniforms = () => ({
+  tG: { value: rtG.texture }, tD: { value: rtD.texture }, uBoxG: { value: box4(BOX) }, uBoxD: { value: box4(TB) }, uV: { value: V },
+  uSun: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Vector3() }, uSkyAmb: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() },
+  uFog: { value: 0.012 }, tLabel: { value: tLabel }, tPlaces: { value: tPlaces }, uDawnT: { value: 0 }, uW: { value: 1 },
+});
+const U = commonUniforms();           // shared objects: every material points at the same values
+
+// ---------- pass 1: the land field for the current state (held cones analytic, other rungs from the data) ----------
+const compMat = new THREE.ShaderMaterial({
+  toneMapped: false, depthTest: false, depthWrite: false,
+  uniforms: {
+    tB01: { value: fieldTex(F.base01) }, tB02: { value: fieldTex(F.base02) }, tB05: { value: fieldTex(F.base05) }, tB1: { value: fieldTex(F.base1) },
+    tT01: { value: fieldTex(T01) }, tMask: { value: fieldTex(maskF) }, tLabel: { value: tLabel }, tPlaces: { value: tPlaces },
+    uBox: { value: box4(BOX) }, uTile: { value: box4(TB) }, uOut: { value: new THREE.Vector4() }, uRung: { value: 4 }, uDawnT: { value: 0 },
+    uSea: { value: 0 }, uNb: { value: 1 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: /* glsl */`
+  precision highp float;
+  uniform sampler2D tB01, tB02, tB05, tB1, tT01, tMask, tLabel, tPlaces;
+  uniform vec4 uBox, uTile, uOut; uniform float uRung, uDawnT, uSea; uniform int uNb;
+  varying vec2 vUv;
+  // cubic B-spline sampling in four bilinear taps: the coarse rungs (256 and 512 cells) bilinear showed their grid as facets
+  vec4 cubic(float v){ vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v, s = n * n * n; float x = s.x, y = s.y - 4.0 * s.x, z = s.z - 4.0 * s.y + 6.0 * s.x; return vec4(x, y, z, 6.0 - x - y - z) / 6.0; }
+  float bs(sampler2D t, vec2 uv){
+    vec2 n = vec2(textureSize(t, 0)), st = uv * n - 0.5, f = fract(st); st -= f;
+    vec4 xc = cubic(f.x), yc = cubic(f.y), c = st.xxyy + vec2(-0.5, 1.5).xyxy, sm = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
+    vec4 o = (c + vec4(xc.yw, yc.yw) / sm) / n.xxyy;
+    float sx = sm.x / (sm.x + sm.y), sy = sm.z / (sm.z + sm.w);
+    return mix(mix(texture(t, o.yw).r, texture(t, o.xw).r, sx), mix(texture(t, o.yz).r, texture(t, o.xz).r, sx), sy);
+  }
+  void main(){
+    vec2 p = clamp(mix(uOut.xz, uOut.yw, vUv), uBox.xz, uBox.yw);
+    vec2 uG = (p - uBox.xz) / (uBox.yw - uBox.xz);
+    // held land: min over places of (|x - c_j| - g_j), candidates from the label grid (CHECK.md 3)
+    ivec2 c = ivec2(floor(uG * 256.0));
+    float H2 = 1e9;
+    for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++){
+      if (abs(dx) > uNb || abs(dy) > uNb) continue;
+      int j = int(texelFetch(tLabel, clamp(c + ivec2(dx, dy), ivec2(0), ivec2(255)), 0).r + 0.5);
+      vec4 P = texelFetch(tPlaces, ivec2(j, 0), 0);
+      float h = length(p - P.xy) - P.z;
+      H2 = min(H2, h);
+    }
+    float tf = 1.5 + (uBox.y - p.x) / 33.9;                // dawn: the front sweeps west at 33.9 km/s (CONCEPT B0); the plain (height 0) falls behind it
+    H2 *= smoothstep(tf, tf + 1.5, uDawnT);
+    float H = H2, Hr = H2;
+    if (uRung < 3.999){
+      vec2 uT = (p - uTile.xz) / (uTile.yw - uTile.xz);
+      float w = smoothstep(0.2, 1.0, min(min(uT.x, 1.0 - uT.x), min(uT.y, 1.0 - uT.y)) * 16.0);
+      float H01 = mix(bs(tB01, uG), bs(tT01, clamp(uT, 0.0, 1.0)), w);
+      float H02 = bs(tB02, uG), H05 = bs(tB05, uG), H1 = bs(tB1, uG), r = uRung;
+      H = r < 1.0 ? mix(H01, H02, r) : r < 2.0 ? mix(H02, H05, r - 1.0) : r < 3.0 ? mix(H05, H1, r - 2.0) : mix(H1, H2, r - 3.0);
+      Hr = r < 3.0 ? H : H1;
+    }
+    H = mix(uSea, H, smoothstep(0.35, 0.65, texture(tMask, uG).r));
+    gl_FragColor = vec4(H, Hr, 0.0, 1.0);
+  }`,
+});
+const compScene = new THREE.Scene(), orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+compScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compMat));
+let lastComp = '';
+function composeLand() {
+  const key = S.rung.toFixed(4) + '|' + Math.min(S.dawnT, 10).toFixed(3);
+  if (key === lastComp) return; lastComp = key;
+  const u = compMat.uniforms; u.uRung.value = S.rung; u.uDawnT.value = S.dawnT; u.uSea.value = seaAt(S.rung);
+  U.uDawnT.value = S.dawnT; U.uW.value = clamp(S.rung - 3, 0, 1);
+  for (const [rt, b, nb] of [[rtG, BOX, 1], [rtD, TB, 2]]) {
+    u.uOut.value.copy(box4(b)); u.uNb.value = nb;
+    renderer.setRenderTarget(rt); renderer.render(compScene, orthoCam);
+  }
+  renderer.setRenderTarget(null);
+}
+
+// ---------- the land meshes: the whole region, and a fine piece around the home ----------
+function axis(a0, a1, step, margin, grow) {
+  const n = Math.ceil((a1 - a0) / step), v = [];
+  for (let i = 0; i <= n; i++) v.push(a0 + (a1 - a0) * i / n);
+  const pre = [], post = []; let s = step, x = a0;
+  while (x > a0 - margin) { s *= grow; x -= s; pre.push(x); }
+  s = step; x = a1; while (x < a1 + margin) { s *= grow; x += s; post.push(x); }
+  return [...pre.reverse(), ...v, ...post];
+}
+function grid(xs, ys) {
+  const nx = xs.length, ny = ys.length, pos = [], idx = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) pos.push(xs[i], ys[j], 0);
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i; idx.push(a, a + 1, a + nx, a + 1, a + nx + 1, a + nx); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+  return g;
+}
+const terrainMat = detail => new THREE.ShaderMaterial({
+  uniforms: { ...U, uDetail: { value: detail ? 1 : 0 }, uGN: { value: new THREE.Vector2(Math.ceil((BOX.x1 - BOX.x0) / 0.22), Math.ceil((BOX.y1 - BOX.y0) / 0.22)) } },
+  side: THREE.DoubleSide,
+  vertexShader: COMMON + /* glsl */`
+  uniform int uDetail; uniform vec2 uGN; varying vec3 vP;
+  // the whole-region mesh's own surface (its triangles), so the fine piece meets it exactly at its edge
+  float coarseG(vec2 p){
+    vec2 sz = (uBoxG.yw - uBoxG.xz) / uGN, c = (p - uBoxG.xz) / sz, i = floor(c), f = c - i, o = uBoxG.xz + i * sz;
+    float h00 = hG(o), h10 = hG(o + vec2(sz.x, 0.0)), h01 = hG(o + vec2(0.0, sz.y)), h11 = hG(o + sz);
+    return f.x + f.y < 1.0 ? h00 + (h10 - h00) * f.x + (h01 - h00) * f.y : h11 + (h01 - h11) * (1.0 - f.x) + (h10 - h11) * (1.0 - f.y);
+  }
+  void main(){
+    vec2 p = position.xy;
+    float h;
+    if (uDetail == 1){
+      float dE = min(min(p.x - uBoxD.x, uBoxD.y - p.x), min(p.y - uBoxD.z, uBoxD.w - p.y)), w = smoothstep(0.0, 0.6, dE);
+      h = w < 1.0 ? mix(coarseG(p), hD(p), w) : hD(p);
+    } else h = hG(p);
+    float z = h * uV;
+    vP = vec3(p, z);
+    gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+  }`,
+  fragmentShader: COMMON + /* glsl */`
+  uniform int uDetail; varying vec3 vP;
+  void main(){
+    vec2 p = vP.xy;
+    if (uDetail == 0 && all(greaterThan(p, uBoxD.xz + 0.03)) && all(lessThan(p, uBoxD.yw - 0.03))) discard;
+    vec3 dv = vP - uCam; float dist = length(dv);
+    float e = max(uDetail == 1 ? 0.0156 : 0.103, dist * 0.0011);
+    vec2 gr = uDetail == 1
+      ? vec2(hD(p + vec2(e, 0)) - hD(p - vec2(e, 0)), hD(p + vec2(0, e)) - hD(p - vec2(0, e))) / (2.0 * e)
+      : vec2(hG(p + vec2(e, 0)) - hG(p - vec2(e, 0)), hG(p + vec2(0, e)) - hG(p - vec2(0, e))) / (2.0 * e);
+    if (uW > 0.0){
+      vec2 gr2, grR = uDetail == 1
+        ? vec2(texture(tD, uvD(p + vec2(e, 0))).g - texture(tD, uvD(p - vec2(e, 0))).g, texture(tD, uvD(p + vec2(0, e))).g - texture(tD, uvD(p - vec2(0, e))).g) / (2.0 * e)
+        : vec2(texture(tG, uvG(p + vec2(e, 0))).g - texture(tG, uvG(p - vec2(e, 0))).g, texture(tG, uvG(p + vec2(0, e))).g - texture(tG, uvG(p - vec2(0, e))).g) / (2.0 * e);
+      heldA(p, gr2);
+      gr = mix(grR, gr2, uW);
+    }
+    vec3 N = normalize(vec3(-gr * uV, 1.0));
+    vec3 cg = cross(dFdx(vP), dFdy(vP));                           // a face steeper than repose can only be land still falling at dawn
+    float lg = length(cg);
+    if (uDawnT < 10.0 && lg > 1e-14 && abs(cg.z) < 0.72 * lg) N = cg / lg * sign(cg.z + 1e-12);
+    float slope = clamp(length(gr), 0.0, 1.0);
+    // pale quartz sand; low-frequency colour drift; faint grainflow on faces at the limit slope (texture, not data)
+    vec3 alb = vec3(0.66, 0.50, 0.33) * (0.93 + 0.14 * fbm(p * 0.21));
+    float ang = atan(gr.y, gr.x);
+    float streak = sin(ang * 211.0) * 0.5 + sin(ang * 347.0 + 1.3) * 0.3 + sin(ang * 523.0 + 2.1) * 0.2;
+    alb *= 1.0 + 0.05 * streak * smoothstep(0.93, 0.99, slope) * (1.0 - smoothstep(3.0, 12.0, dist));
+    float ndl = dot(N, uSun);
+    float sh = ndl > 0.0 ? shadowMarch(vec3(p, hExact(p) * uV) + N * 0.003) : 0.0;
+    float lit = pow(max(ndl, 0.0), 0.85) * sh;
+    vec3 col = alb * (uSunCol * lit + uSkyAmb * (0.50 + 0.50 * N.z))
+             + alb * alb * uSunCol * 0.07 * (0.3 + 0.7 * (1.0 - N.z)) * (1.0 - sh);
+    col = aerial(col, vP);
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+});
+const meshG = new THREE.Mesh(grid(axis(BOX.x0, BOX.x1, 0.22, 260, 1.07), axis(BOX.y0, BOX.y1, 0.22, 260, 1.07)), terrainMat(false));
+const meshD = new THREE.Mesh(grid(axis(TB.x0, TB.x1, 0.025, 0, 1), axis(TB.y0, TB.y1, 0.025, 0, 1)), terrainMat(true));
+for (const m of [meshG, meshD]) m.frustumCulled = false;
+Object.assign(meshG.material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
+
+// ---------- sky ----------
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: { ...U, uInvVP: { value: new THREE.Matrix4() } },
+  depthWrite: false, depthTest: false,
+  vertexShader: `varying vec2 vN; void main(){ vN = position.xy; gl_Position = vec4(position.xy, 0.9999, 1.0); }`,
+  fragmentShader: COMMON + /* glsl */`
+  uniform mat4 uInvVP; varying vec2 vN;
+  void main(){
+    vec4 w = uInvVP * vec4(vN, 1.0, 1.0); vec3 d = normalize(w.xyz / w.w - uCam);
+    vec3 col = d.z > 0.0 ? sky(d) : haze(d) * 0.9;
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+});
+const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), skyMat); skyMesh.frustumCulled = false; skyMesh.renderOrder = -1;
+
+// ---------- the grains near the home (the mass) ----------
+const B = world.beads, NB = B.n, bPos = new Float32Array(NB * 3), bTgt = new Float32Array(NB * 2), bDel = new Float32Array(NB), bHeap = new Float32Array(NB);
+let seed = 20261220; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+for (let q = 0; q < NB; q++) {
+  bPos.set([B.x[q], B.y[q], 0], 3 * q);
+  const j = B.heldPlace[q], r = 0.075 * Math.sqrt(-2 * Math.log(1 - 0.995 * rnd())), a = rnd() * 6.2832;   // gaussian heap on the floor
+  bTgt.set([PL.x[j] + r * Math.cos(a), PL.y[j] + r * Math.sin(a)], 2 * q);
+  bHeap[q] = 0.05 * Math.exp(-r * r / (2 * 0.075 * 0.075)) * rnd();
+  bDel[q] = 0.55 * rnd();
+}
+const beadGeo = new THREE.BufferGeometry();
+beadGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
+beadGeo.setAttribute('aTarget', new THREE.BufferAttribute(bTgt, 2));
+beadGeo.setAttribute('aDelay', new THREE.BufferAttribute(bDel, 1));
+beadGeo.setAttribute('aHeap', new THREE.BufferAttribute(bHeap, 1));
+const beadMat = new THREE.ShaderMaterial({
+  uniforms: { ...U, uPour: { value: 0 }, uPx: { value: 1 }, uHome: { value: new THREE.Vector2(HOME.x, HOME.y) }, uShow: { value: 0 } },
+  transparent: true, depthWrite: false,
+  vertexShader: COMMON + /* glsl */`
+  attribute vec2 aTarget; attribute float aDelay; attribute float aHeap;
+  uniform float uPour, uPx, uShow; uniform vec2 uHome;
+  varying float vA; varying vec3 vC;
+  void main(){
+    float s = clamp((uPour * 1.55 - aDelay) / 1.0, 0.0, 1.0); s = s * s;      // falls: slow, then fast
+    vec2 p = mix(position.xy, aTarget, s);
+    vec3 P = vec3(p, hExact(p) * uV + 0.008 + s * s * aHeap);
+    vec4 mv = viewMatrix * vec4(P, 1.0); float dist = -mv.z;
+    gl_Position = projectionMatrix * mv;
+    float px = uPx * 4.2 / max(dist, 0.05);
+    float fade = 1.0 - smoothstep(6.0, 9.0, length(position.xy - uHome));
+    float moving = smoothstep(0.0, 0.12, uPour);
+    vA = uShow * fade * clamp(0.35 + px * 0.6, 0.0, 1.0) * (1.0 - smoothstep(30.0, 60.0, dist)) * (0.14 + 0.86 * moving);
+    gl_PointSize = clamp(px, 1.0 + 0.6 * moving, 6.0);
+    float sh = shadowMarch(P + vec3(0, 0, 0.01));
+    vC = vec3(1.0, 0.94, 0.84) * (0.55 + 0.9 * sh);
+  }`,
+  fragmentShader: /* glsl */`
+  varying float vA; varying vec3 vC;
+  void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d); if (r > 0.5) discard;
+    gl_FragColor = vec4(vC, vA * smoothstep(0.5, 0.3, r));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+});
+const beads = new THREE.Points(beadGeo, beadMat); beads.frustumCulled = false;
+
+// ---------- the one grain, its trip, the standing thread and the level (cobalt: only what is yours) ----------
+const COBALT = new THREE.Color('#3D8BFF');
+const grainGeo = new THREE.BufferGeometry(); grainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+const grainMat = new THREE.ShaderMaterial({
+  uniforms: { uPx: { value: 1 }, uCol: { value: COBALT }, uA: { value: 0 } }, transparent: true, depthWrite: false, toneMapped: false,
+  vertexShader: `uniform float uPx; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = uPx * clamp(60.0 / max(-mv.z, 0.01), 34.0, 44.0); }`,
+  fragmentShader: `uniform vec3 uCol; uniform float uA; void main(){ float r = length(gl_PointCoord - 0.5);
+    if (r > 0.5) discard;
+    float core = 1.0 - smoothstep(0.13, 0.15, r), ring = smoothstep(0.125, 0.15, r) * (1.0 - smoothstep(0.16, 0.18, r)), glow = exp(-r * r * 20.0) * 0.7;
+    vec3 c = mix(uCol, vec3(0.01, 0.015, 0.03), ring);
+    gl_FragColor = vec4(c * (core + ring) + uCol * glow * (1.0 - core - ring), uA * max(max(core, ring * 0.8), glow));
+    #include <colorspace_fragment>
+  }`,
+});
+const grain = new THREE.Points(grainGeo, grainMat); grain.frustumCulled = false; grain.renderOrder = 5;
+
+function ribbon(n) {
+  const g = new THREE.BufferGeometry(), f3 = () => new THREE.BufferAttribute(new Float32Array(2 * n * 3), 3);
+  g.setAttribute('position', f3()); g.setAttribute('aPrev', f3()); g.setAttribute('aNext', f3());
+  const side = new Float32Array(2 * n), idx = [];
+  for (let i = 0; i < n; i++) { side[2 * i] = 1; side[2 * i + 1] = -1; }
+  for (let i = 0; i < n - 1; i++) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  g.setAttribute('aSide', new THREE.BufferAttribute(side, 1)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2.2 }, uCol: { value: COBALT }, uA: { value: 1 } },
+    transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+    vertexShader: /* glsl */`
+    attribute vec3 aPrev, aNext; attribute float aSide; uniform vec2 uRes; uniform float uW;
+    void main(){
+      mat4 M = projectionMatrix * viewMatrix;
+      vec4 c = M * vec4(position, 1.0), a = M * vec4(aPrev, 1.0), b = M * vec4(aNext, 1.0);
+      vec2 sc = c.xy / c.w * uRes, sa = a.xy / a.w * uRes, sb = b.xy / b.w * uRes;
+      vec2 d = length(sb - sc) > 1e-3 ? normalize(sb - sc) : normalize(sc - sa + 1e-6);
+      if (length(sc - sa) > 1e-3 && length(sb - sc) > 1e-3) d = normalize(normalize(sc - sa) + normalize(sb - sc) + 1e-6);
+      c.xy += vec2(-d.y, d.x) * aSide * 0.5 * uW / uRes * c.w;
+      gl_Position = c;
+    }`,
+    fragmentShader: `uniform vec3 uCol; uniform float uA; void main(){ gl_FragColor = vec4(uCol, uA);
+    #include <colorspace_fragment>
+    }`,
+  }));
+  m.frustumCulled = false; m.renderOrder = 4;
+  m.set = (pts, alpha = 1, w = 2.2) => {                        // pts: array of [x, y, z]
+    const P = g.attributes.position.array, A = g.attributes.aPrev.array, N = g.attributes.aNext.array, k = Math.max(2, Math.min(n, pts.length));
+    for (let i = 0; i < n; i++) {
+      const q = pts[Math.min(i, k - 1)], pr = pts[Math.max(0, Math.min(i, k - 1) - 1)], nx = pts[Math.min(k - 1, i + 1)];
+      for (const s of [0, 1]) { P.set(q, 6 * i + 3 * s); A.set(pr, 6 * i + 3 * s); N.set(nx, 6 * i + 3 * s); }
+    }
+    g.attributes.position.needsUpdate = g.attributes.aPrev.needsUpdate = g.attributes.aNext.needsUpdate = true;
+    g.setDrawRange(0, 6 * (k - 1)); m.material.uniforms.uA.value = alpha; m.material.uniforms.uW.value = w; m.visible = alpha > 0.002 && pts.length > 1;
+  };
+  return m;
+}
+const routeLine = ribbon(220), threadLine = ribbon(2), levelLine = ribbon(2), routeGhost = ribbon(220);
+for (const l of [routeGhost]) { l.material.depthTest = false; l.renderOrder = 3; }
+
+// the two trips from preview/data: the real morning by road, and the held trip (a straight walk down the wall)
+const TW = world.trips.warmByRoad, TH = world.trips.held;
+function resample(route, n) {
+  const seg = [0]; for (let i = 1; i < route.length; i++) seg.push(seg[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
+  const L = seg[seg.length - 1], out = []; let k = 0;
+  for (let i = 0; i < n; i++) { const s = L * i / (n - 1); while (k < route.length - 2 && seg[k + 1] < s) k++; const t = (s - seg[k]) / Math.max(1e-9, seg[k + 1] - seg[k]); out.push([lerp(route[k][0], route[k + 1][0], t), lerp(route[k][1], route[k + 1][1], t)]); }
+  return out;
+}
+const routeW = resample(TW.route, 220), routeH = resample(TH.route.slice(0, 2), 220);
+const drape = (pts, frac) => { const k = Math.max(2, Math.round(frac * pts.length)); return pts.slice(0, k).map(([x, y]) => [x, y, zAt(x, y) + 0.04]); };
+
+// ---------- the sun: today's sunrise azimuth for Orlando (preview/data), altitude after CONCEPT 4.4 ----------
+const SUN_AZ = world.sun.sunriseAz * DEG;
+const sunAltAt = t => (t < 2 ? lerp(-1, 2.5, t / 2) : t < 8 ? lerp(2.5, 9, (t - 2) / 6) : t < 30 ? lerp(9, 11, (t - 8) / 22) : Math.min(14, 11 + (t - 30) * 0.25));
+function setSun(altDeg) {
+  const a = altDeg * DEG, s = U.uSun.value.set(Math.sin(SUN_AZ) * Math.cos(a), Math.cos(SUN_AZ) * Math.cos(a), Math.sin(a));
+  const up = ss(-2.5, 3, altDeg), air = Math.exp(-0.11 / Math.max(Math.sin(Math.max(a, 0.5 * DEG)), 0.02));   // redder and weaker near the horizon
+  U.uSunCol.value.set(4.2 * Math.pow(air, 0.28), 3.0 * Math.pow(air, 0.62), 1.9 * Math.pow(air, 1.15)).multiplyScalar(up);
+  const d = ss(-6, 14, altDeg);
+  U.uSkyAmb.value.set(lerp(0.022, 0.085, d), lerp(0.034, 0.165, d), lerp(0.075, 0.40, d));
+  return s;
+}
+
+// ---------- cameras: eye and look point as [x, y, km above the land below] in the state on screen ----------
+const CAM = {
+  FIRST: { eye: [-5.0, 0.0, 0.3], at: [20, 45, -4.5], fov: 50 },          // dawn, in absolute km: the plain falls away under the eye
+  // the crossing's three keys: [eye x, y, km above the land below, look x, y, km above the land, vertical fov]
+  VAST: [-17.8, 4.54, 7.5, 10.4, 14.8, -2.1, 50],          // the whole morning, the one grain at its centre
+  MID: [0.853, 7.538, 5.5, 4.273, 16.935, 0, 64],             // over the home's hollow: the grains pour in below, the dune sea to the horizon
+  CHAMBER: [4.918, 12.124, 1.0, 2.926, 14.499, 0.55, 72],    // inside the hollow, near its floor (after CONCEPT 3, CHAMBER)
+};
+const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+function firstRest(t) {
+  const c = CAM.FIRST, k = ss(0, 9, t);
+  return { eye: v3(c.eye[0] + 0.5 * k, c.eye[1] + 0.9 * k, c.eye[2]), at: v3(...c.at), fov: c.fov };
+}
+// the crossing: one continuous path from the whole morning to the one grain (Catmull-Rom through the keys, heights in log), no cut
+const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+function crossing(s) {
+  s = ease(s);
+  const P = [CAM.VAST, CAM.VAST, CAM.MID, CAM.CHAMBER, CAM.CHAMBER], seg = s < 0.5 ? 0 : 1, t = s < 0.5 ? 2 * s : 2 * s - 1;
+  const v = P[0].map((_, k) => k === 2 ? Math.exp(cr(...P.slice(seg, seg + 4).map(q => Math.log(q[k])), t)) : cr(...P.slice(seg, seg + 4).map(q => q[k]), t));
+  return { eye: v3(v[0], v[1], zAt(v[0], v[1]) + v[2]), at: v3(v[3], v[4], zAt(v[3], v[4]) + v[5]), fov: v[6] };
+}
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 4000); camera.up.set(0, 0, 1);
+function placeCamera(r) {
+  const g = zAt(r.eye.x, r.eye.y);
+  if (r.eye.z < g + 0.07) r.eye.z = g + 0.07;
+  camera.position.copy(r.eye); camera.lookAt(r.at); camera.fov = r.fov;
+  camera.near = clamp((r.eye.z - g) * 0.25, 0.008, 2); camera.far = 4000; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  U.uCam.value.copy(r.eye);
+}
+const mixRest = (a, b, t) => ({ eye: a.eye.clone().lerp(b.eye, t), at: a.at.clone().lerp(b.at, t), fov: lerp(a.fov, b.fov, t) });
+
+// ---------- words (CONCEPT 9.1, 9.2) ----------
+const $ = id => document.getElementById(id), lineEl = $('line');
+$('count').textContent = world.count.toLocaleString('en-US');
+let shown = '';
+function say(html) { if (html === shown) return; shown = html; lineEl.style.opacity = 0; setTimeout(() => { if (shown === html) { lineEl.innerHTML = html; lineEl.style.opacity = html ? 1 : 0; } }, html ? 450 : 0); }
+const rises = (TW.jobH - TW.homeH);
+const L3 = `Your trip, stood on end: ${TW.km.toFixed(1)} km. From your home to your job the land ${rises >= 0 ? 'rises' : 'falls'} ${Math.abs(rises).toFixed(1)} km.`;
+
+// ---------- the hold ----------
+const H = { on: false, auto: false, used: false, since: 0, releasedAt: -1, hP: 0, desc: 0, pour: 0, route: 0, stand: 0 };
+const QS = new URLSearchParams(location.search), FREEZE = QS.has('freeze'), DCAM = QS.get('cam') && QS.get('cam').split(',').map(Number);
+let last = 0, clock = +(QS.get('t') || 0);                     // debug: ?t=, ?freeze, ?cam=, ?hold=, ?sun=, ?hide= fix a state for screenshots
+const holdable = () => clock > 12.6;
+function setHold(on) { if (on === H.on || (on && !holdable())) return; H.on = on; if (on) H.used = true; else H.releasedAt = clock; if (!on) H.auto = false; }
+let press = null;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => setHold(true), 250) }; });
+canvas.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6 && !H.on) { clearTimeout(press.timer); press = null; } });
+const up = () => { if (press) clearTimeout(press.timer); press = null; setHold(false); };
+canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); setHold(true); } if (e.code === 'KeyH' && !e.repeat) setHold(!H.on); });
+addEventListener('keyup', e => { if (e.code === 'Space') setHold(false); });
+
+// ---------- the timeline ----------
+const T_WARM = 9.0, T_VAST = 15.0, T_TRIP = 15.6, T_ASK = 24.0, T_AUTO = 32.0;
+function step(dt) {
+  if (FREEZE) dt = 0;
+  clock += dt;
+  const t = clock;
+  S.dawnT = t;
+  // the hold's own clocks: beta climbs the ladder in 3 s and eases back in 2 s; the eye falls in 6 s and rises in 4 s
+  if (!H.used && t > T_AUTO) { H.auto = true; setHold(true); H.since = t; }
+  if (H.auto && H.on && t - H.since > 9) setHold(false);
+  const k = H.on ? 1 : -1;
+  H.hP = clamp(H.hP + k * dt / (H.on ? 3 : 2), 0, 1);
+  H.desc = clamp(H.desc + k * dt / (H.on ? 6.5 : 4), 0, 1);
+  H.pour = clamp(H.pour + (H.on && H.hP > 0.55 ? dt / 2.4 : -dt / 1.6), 0, 1);
+  H.route = clamp(H.route + (H.on && H.hP > 0.4 ? dt / 0.9 : -dt / 0.9), 0, 1);
+  H.stand = clamp(H.stand + (H.on && H.pour > 0.92 ? dt / 1.1 : -dt / 0.5), 0, 1);
+  S.rung = t < T_WARM ? 4 : t < T_WARM + 3.6 ? 4 - (t - T_WARM) / 0.9 : 4 * H.hP;
+
+  // camera
+  let r;
+  if (t < T_WARM) r = firstRest(t);
+  else if (t < T_VAST) r = mixRest(firstRest(T_WARM), crossing(0), ease((t - T_WARM) / (T_VAST - T_WARM)));
+  else r = crossing(H.desc);
+  if (QS.get('hold')) { const v = QS.get('hold').split(',').map(Number); [H.hP, H.desc, H.pour, H.route, H.stand] = v; S.rung = t < T_WARM ? 4 : 4 * H.hP; r = t < T_WARM ? r : crossing(H.desc); }
+  if (DCAM) r = { eye: v3(DCAM[0], DCAM[1], DCAM[2]), at: v3(DCAM[3], DCAM[4], DCAM[5]), fov: DCAM[6] || 50 };
+  if (t < T_VAST) { const g = zAt(r.eye.x, r.eye.y); if (r.eye.z < g + 0.25) r.eye.z = g + 0.25; }
+  placeCamera(r);
+  setSun(QS.get('sun') ? +QS.get('sun') : sunAltAt(t));
+
+  // the trip: drawn at the vast rest, then (held) redrawn straight down the wall
+  const tripIn = ss(T_TRIP, T_TRIP + 1.2, t), warmFrac = tripIn * (1 - ss(0, 0.5, H.route)), heldFrac = ss(0.5, 1, H.route);
+  const pts = heldFrac > 0 ? drape(routeH, heldFrac) : drape(routeW, Math.max(warmFrac, 0.01));
+  routeLine.set(pts, heldFrac > 0 ? 1 : warmFrac > 0.01 ? 1 : 0, 2.4); routeGhost.set(pts, heldFrac > 0 ? 0.3 : warmFrac > 0.01 ? 0.3 : 0, 1.6);
+  // the grain: at home, or sliding down the wall with the pour
+  const gp = H.pour > 0 ? routeH[Math.round(clamp(H.pour * 1.55 / 1.0, 0, 1) ** 2 * 219)] : [HOME.x, HOME.y];
+  grainGeo.attributes.position.array.set([gp[0], gp[1], zAt(gp[0], gp[1]) + 0.045]); grainGeo.attributes.position.needsUpdate = true;
+  grainMat.uniforms.uA.value = ss(0.3, 1.6, t);
+  // the trip stood on end at its job, and the level from the home
+  const warmStand = ss(T_TRIP + 1.6, T_TRIP + 2.6, t) * (1 - ss(0, 0.35, H.route));
+  const job = H.stand > 0 ? TH.jobXY : TW.jobXY, km = H.stand > 0 ? TH.km : TW.km, st = H.stand > 0 ? ss(0, 1, H.stand) : warmStand;
+  const jz = zAt(job[0], job[1]), hz = zAt(HOME.x, HOME.y);
+  threadLine.set([[job[0], job[1], jz], [job[0], job[1], jz + km * V * st]], st > 0 ? 1 : 0, 2.0);
+  levelLine.set([[HOME.x, HOME.y, hz], [job[0], job[1], hz]], st > 0.98 ? 0.75 : 0, 1.2);
+
+  beadMat.uniforms.uPour.value = H.pour; beadMat.uniforms.uShow.value = ss(8.0, 10.0, t);
+
+  // words
+  if (t < 12) say('');
+  else if (t < 15.3) say('This land is a price: what a trip to work costs from each point.');
+  else if (t < 19.6) say('It is never steeper than dry sand can stand: a kilometre’s walk can’t put a job more than a kilometre farther.');
+  else if (t < T_ASK && !H.used) say(L3);
+  else if (!H.used) say('Hold anywhere: the morning if only distance mattered.<small>Hold H, or Space on the world.</small>');
+  else if (H.on) say(H.auto && t - H.since < 2.5 ? 'Holding it for you.' : '');
+  else if (H.releasedAt > 0 && t - H.releasedAt < 3.0) say('');
+  else if (H.releasedAt > 0 && t - H.releasedAt < 7.5) say('What came back is everything that matters besides distance.');
+  else if (H.releasedAt > 0 && t - H.releasedAt < 12) say('I can’t see those things, so the model counts them as chance.');
+  else say('Hold anywhere: the morning if only distance mattered.');
+  $('count').style.opacity = t > 0.4 ? 1 : 0; $('sig').style.opacity = t > 0.8 ? 1 : 0;
+}
+
+const scene = new THREE.Scene();
+scene.add(meshG, meshD, beads, routeGhost, routeLine, threadLine, levelLine, grain);
+const HIDE = (QS.get('hide') || '').split(',');            // debug: hide=beads,lines,grain,detail,region
+const hidden = { beads: [beads], lines: [routeGhost, routeLine, threadLine, levelLine], grain: [grain], detail: [meshD], region: [meshG] };
+for (const k of HIDE) for (const o of hidden[k] || []) o.layers.set(1);
+const skyScene = new THREE.Scene(); skyScene.add(skyMesh);
+const vp = new THREE.Matrix4(), size = new THREE.Vector2();
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.getDrawingBufferSize(size);
+  for (const l of [routeLine, threadLine, levelLine, routeGhost]) l.material.uniforms.uRes.value.set(size.x / 2, size.y / 2);
+  beadMat.uniforms.uPx.value = grainMat.uniforms.uPx.value = renderer.getPixelRatio() * (size.y / renderer.getPixelRatio()) / 900;
+}
+addEventListener('resize', resize); resize();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  step(dt);
+  composeLand();
+  vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); skyMat.uniforms.uInvVP.value.copy(vp).invert();
+  renderer.setRenderTarget(null); renderer.clear();
+  renderer.render(skyScene, orthoCam);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+step(0); composeLand(); placeCamera(firstRest(clock)); renderer.compile(scene, camera); renderer.render(scene, camera);
+requestAnimationFrame(() => requestAnimationFrame(now => { last = now; frame(now); }));
+</script>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

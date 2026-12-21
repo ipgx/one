@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repose: look 2, light</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: "JB Mono"; src: url("../../films/nli/assets/fonts/JetBrainsMono-400.woff2") format("woff2"); font-display: swap; }
+  html, body { margin: 0; height: 100%; background: #05070b; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: default; }
+  .t { position: fixed; color: #f3ece1; font: 20px/1.4 "Sitka Text", Charter, "Iowan Old Style", Georgia, serif; font-synthesis: none;
+       text-shadow: 0 0 2px rgba(3, 5, 9, .95), 0 0 9px rgba(3, 5, 9, .85), 0 0 22px rgba(3, 5, 9, .6); pointer-events: none; }
+  #line { left: 40px; bottom: 70px; max-width: 34em; opacity: 0; transition: opacity 450ms ease; }
+  #line.on { opacity: 1; transition-duration: 700ms; }
+  #count { left: 40px; bottom: 34px; font: 13px/1 "JB Mono", ui-monospace, monospace; letter-spacing: .02em; color: #e9e2d6; }
+  #sig { right: 40px; bottom: 34px; font-size: 15px; color: #e9e2d6; }
+  #note { left: 40px; top: 28px; font-size: 12px; color: #c9c1b4; max-width: 60em; text-shadow: 0 0 8px rgba(3, 5, 9, .9); }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<div class="t" id="note">Sketch 2 of 3: light. The land is the real price field, computed from the road network; sky, haze and ripples are drawn.</div>
+<div class="t" id="line" aria-live="polite"></div>
+<div class="t" id="count"></div>
+<div class="t" id="sig">Parag Gupta, PTP, RSP1</div>
+<script type="module">
+import * as THREE from 'three';
+import { loadData, heightAt } from '../data/load.js';
+
+const Q = new URLSearchParams(location.search);
+const { land, world } = await loadData();
+const V = land.vertical, B = land.box, D2R = Math.PI / 180;
+document.getElementById('count').textContent = world.count.toLocaleString('en-US');
+
+// ---------- renderer ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.autoClear = false;
+const size = new THREE.Vector2();
+
+// ---------- data textures ----------
+const tex = (data, n, type = THREE.FloatType, fmt = THREE.RedFormat) => {
+  const t = new THREE.DataTexture(data, n, n, fmt, type);
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
+};
+const RUNGS = ['base01', 'base02', 'base05', 'base1', 'base2'];          // beta 0.1, 0.2, 0.5, 1, 2 per km
+const F = RUNGS.map(k => tex(land.fields[k].data, land.fields[k].n));
+const mask8 = Uint8Array.from(land.mask.data, v => v * 255);
+const tMask = tex(mask8, land.mask.n, THREE.UnsignedByteType);
+// when the dawn front passes each cell's place (CHECK.md: front at x = 97.6 at 1.5 s, west at 33.9 km/s)
+const K = world.places.K, nl = land.label.n, open = new Float32Array(nl * nl);
+for (let j = 0; j < nl; j++) for (let i = 0; i < nl; i++) {
+  const p = land.label.data[j * nl + i], x = p < K ? world.places.x[p] : B.x0 + (i + .5) * (B.x1 - B.x0) / nl;
+  open[j * nl + i] = 1.5 + (97.6 - x) / 33.9;
+}
+const tOpen = tex(open, nl);
+
+// ---------- the land of this frame: one 1024^2 field, mixed on the GPU ----------
+const LN = 1024;
+const landRT = new THREE.WebGLRenderTarget(LN, LN, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+const quadGeo = new THREE.PlaneGeometry(2, 2), orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const pass = mat => { const s = new THREE.Scene(); s.add(new THREE.Mesh(quadGeo, mat)); return s; };
+const quadVS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
+const SEA = -20 * V;                                                       // a still sea below the land's lowest point
+const landMat = new THREE.ShaderMaterial({
+  vertexShader: quadVS,
+  uniforms: { F0: { value: F[0] }, F1: { value: F[1] }, F2: { value: F[2] }, F3: { value: F[3] }, F4: { value: F[4] },
+    W: { value: new THREE.Vector4() }, W4: { value: 0 }, tOpen: { value: tOpen }, tMask: { value: tMask }, uT: { value: 0 }, uOpenAll: { value: 1 } },
+  fragmentShader: `
+    uniform sampler2D F0, F1, F2, F3, F4, tOpen, tMask; uniform vec4 W; uniform float W4, uT, uOpenAll; varying vec2 vUv;
+    void main(){
+      float h = W.x*texture(F0,vUv).r + W.y*texture(F1,vUv).r + W.z*texture(F2,vUv).r + W.w*texture(F3,vUv).r + W4*texture(F4,vUv).r;
+      float to = texture(tOpen, vUv).r, s = max(uOpenAll, smoothstep(to, to + 0.6, uT));
+      float m = smoothstep(0.3, 0.7, texture(tMask, vUv).r);
+      gl_FragColor = vec4(mix(${SEA.toFixed(4)}, ${V} * h * s, m), s, 0., 1.);
+    }`
+});
+const landScene = pass(landMat);
+
+// CPU mirror of the land pass, for cameras and lines
+const state = { rung: 4, t: 0, openAll: 0 };
+const weights = r => RUNGS.map((_, k) => Math.max(0, 1 - Math.abs(r - k)));
+function landH(x, y, st = state) {
+  const w = weights(st.rung); let h = 0;
+  RUNGS.forEach((k, i) => { if (w[i]) h += w[i] * heightAt(land.fields[k], B, x, y); });
+  let s = 1;
+  if (!st.openAll) { const pi = Math.min(nl - 1, Math.max(0, Math.floor((x - B.x0) / (B.x1 - B.x0) * nl))), pj = Math.min(nl - 1, Math.max(0, Math.floor((y - B.y0) / (B.y1 - B.y0) * nl)));
+    const to = open[pj * nl + pi], u = Math.min(1, Math.max(0, (st.t - to) / 0.6)); s = u * u * (3 - 2 * u); }
+  return V * h * s;
+}
+
+// ---------- sky, shared by the dome and the haze ----------
+const skyU = { uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
+  uGlow: { value: new THREE.Color() }, uBelt: { value: new THREE.Color() }, uBeltAmt: { value: 0 } };
+const SKY = `
+  uniform vec3 uSunDir, uSunCol, uZen, uHor, uGlow, uBelt; uniform float uBeltAmt;
+  vec3 skyCol(vec3 v){
+    float h = max(v.y, 0.);
+    vec2 va = normalize(v.xz + 1e-6), sa = normalize(uSunDir.xz + 1e-6);
+    float ca = dot(va, sa), mu = dot(v, uSunDir);
+    vec3 c = mix(uHor, uZen, pow(h, 0.3));
+    float toward = pow(0.5 + 0.5*ca, 5.);
+    c += uGlow * toward * exp(-h * 9.) + uGlow * 0.1 * toward * exp(-h * 2.5);
+    c += uSunCol * (0.035 * pow(max(mu, 0.), 24.) + 0.012 * pow(max(mu, 0.), 4.));
+    float away = pow(0.5 - 0.5*ca, 2.) * uBeltAmt;                         // the earth's shadow, and the pink band above it
+    c = mix(c, uHor * 0.55, away * (1. - smoothstep(0.0, 0.05, h)));
+    c += uBelt * away * smoothstep(0.03, 0.07, h) * (1. - smoothstep(0.07, 0.2, h));
+    c += uSunCol * 6. * smoothstep(0.99996, 0.99999, mu);
+    return c;
+  }`;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, 1, 0.03, 1500);
+const skyMat = new THREE.ShaderMaterial({ uniforms: { ...skyU }, side: THREE.BackSide, depthWrite: false,
+  vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position.z = gl_Position.w * 0.99999; }`,
+  fragmentShader: SKY + `varying vec3 vD; void main(){ gl_FragColor = vec4(skyCol(normalize(vD)), 1.); }` });
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 64, 32), skyMat); sky.renderOrder = -1; sky.frustumCulled = false; scene.add(sky);
+
+// ---------- the land mesh: a radial grid around the eye, fine near and coarse far ----------
+function radialGrid(NT, NR, r0, r1) {
+  const pos = new Float32Array(NT * NR * 3); let p = 0;
+  for (let k = 0; k < NR; k++) { const r = r0 * Math.pow(r1 / r0, k / (NR - 1));
+    for (let m = 0; m < NT; m++) { const a = 2 * Math.PI * m / NT; pos[p++] = r * Math.cos(a); pos[p++] = 0; pos[p++] = r * Math.sin(a); } }
+  const idx = new Uint32Array((NR - 1) * NT * 6); let i = 0;
+  for (let k = 0; k < NR - 1; k++) for (let m = 0; m < NT; m++) {
+    const a = k * NT + m, b = k * NT + (m + 1) % NT, c = a + NT, d = b + NT;
+    idx[i++] = a; idx[i++] = c; idx[i++] = b; idx[i++] = b; idx[i++] = c; idx[i++] = d; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return g;
+}
+const landU = { ...skyU, tLand: { value: landRT.texture }, uBox: { value: new THREE.Vector4(B.x0, B.x1, B.y0, B.y1) }, uCenter: { value: new THREE.Vector2() },
+  uTexel: { value: (B.x1 - B.x0) / LN }, uSunH: { value: new THREE.Vector2() }, uTanA: { value: 0 }, uSkyAmb: { value: new THREE.Color() },
+  uCam: { value: new THREE.Vector3() }, uFogL: { value: 240 }, uBounce: { value: 0.015 } };
+const landMesh = new THREE.Mesh(radialGrid(1024, 1200, 0.004, 600), new THREE.ShaderMaterial({ uniforms: landU, side: THREE.DoubleSide,
+  vertexShader: `
+    uniform sampler2D tLand; uniform vec4 uBox; uniform vec2 uCenter; varying vec3 vW;
+    void main(){
+      vec2 xy = uCenter + vec2(position.x, -position.z);
+      vW = vec3(xy.x, texture(tLand, (xy - uBox.xz) / (uBox.yw - uBox.xz)).r, -xy.y);
+      gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.);
+    }`,
+  fragmentShader: SKY + `
+    uniform sampler2D tLand; uniform vec4 uBox; uniform float uTexel, uTanA, uFogL, uBounce; uniform vec2 uSunH; uniform vec3 uSkyAmb, uCam;
+    varying vec3 vW;
+    vec4 L(vec2 xy){ return texture(tLand, (xy - uBox.xz) / (uBox.yw - uBox.xz)); }
+    float H(vec2 xy){ return L(xy).r; }
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+      return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y); }
+    // the sun, marched over the land: the land's own slope bound (drawn, at most tan 34 deg) makes each step safe
+    float sunVis(vec2 xy, float h0){
+      if (uTanA < -0.01) return 0.;
+      float res = 1., t = 0.015;
+      for (int i = 0; i < 80; i++){
+        float gap = h0 + t * uTanA - H(xy + uSunH * t);
+        res = min(res, 60. * gap / t);
+        if (res < 0. || t > 160.) break;
+        t += clamp(gap / (0.97 - uTanA), 0.008 + 0.01 * t, 8.);
+      }
+      return clamp(res, 0., 1.);
+    }
+    void main(){
+      vec2 xy = vec2(vW.x, -vW.z);
+      vec4 l0 = L(xy); float h0 = l0.r;
+      float e = uTexel * 0.75;
+      vec3 n = normalize(vec3(H(xy - vec2(e, 0.)) - H(xy + vec2(e, 0.)), 2. * e, H(xy + vec2(0., e)) - H(xy - vec2(0., e))));
+      float steep = length(n.xz) / max(n.y, 1e-3) / ${V};               // 1 = the angle of repose
+      // wind ripples: shading only, never height. They cross gentle sand, fade on slip faces and where a pixel cannot hold them
+      vec2 wd = normalize(vec2(0.95, -0.3)), rip = vec2(0.);
+      for (int k = 0; k < 3; k++) {
+        float lam = k == 0 ? 0.034 : k == 1 ? 0.013 : 0.21;
+        vec2 w = k == 2 ? normalize(wd + vec2(0., 0.25)) : wd;         // one wind; a warp in phase only (a warp in direction swirls far from the origin)
+        float ph = dot(xy, w) / lam + (k == 2 ? 0.9 * vnoise(xy * 0.5) : 2.4 * vnoise(xy * (k == 0 ? 1.6 : 3.4)) + 1.7 * vnoise(xy * 6.5) + 0.7 * vnoise(xy * 21.));
+        float fw = length(fwidth(xy)) / lam;
+        float c = cos(6.2832 * ph), amp = 0.35 + 0.65 * vnoise(xy * 0.6 + float(k) * 3.);
+        rip += w * (1. - smoothstep(0.12, 0.38, fw)) * amp * (k == 0 ? 0.1 : k == 1 ? 0.06 : 0.02) * (c + 0.45 * c * c - 0.2);
+      }
+      rip *= 1. - smoothstep(0.45, 0.8, steep);
+      // grainflow: on faces near repose, faint streaks run down the fall line (anisotropic noise in a frame turned to the slope)
+      vec2 g = normalize(vec2(-n.x, n.z) + 1e-6), acr = vec2(-g.y, g.x), cell = floor(xy / 1.6), fc2 = fract(xy / 1.6);
+      fc2 = fc2 * fc2 * (3. - 2. * fc2);
+      float sk = 0., sw = 0.;
+      for (int k = 0; k < 4; k++) {
+        vec2 o = vec2(float(k & 1), float(k >> 1)), Lk = (cell + o) * 1.6, dk = xy - Lk;
+        float wk = mix(1. - fc2.x, fc2.x, o.x) * mix(1. - fc2.y, fc2.y, o.y);
+        sk += wk * (vnoise(vec2(dot(dk, acr) * 48., dot(dk, g) * 1.7) + hash(Lk) * 97.) - 0.5); sw += wk * wk;
+      }
+      sk = sk / sqrt(sw) * smoothstep(0.82, 0.97, steep) * (1. - smoothstep(0.3, 0.8, length(fwidth(xy)) * 48.));
+      n = normalize(n / n.y + vec3(-rip.x, 0., rip.y) + vec3(acr.x, 0., -acr.y) * sk * 0.09);
+      // sand: one albedo, a slow +-7% variation; nothing here carries data
+      vec3 alb = vec3(0.66, 0.50, 0.33) * (1. + 0.14 * (vnoise(xy * 0.35) - 0.5) + 0.06 * (vnoise(xy * 2.3) - 0.5) + 0.16 * sk);
+      float sea = 1. - smoothstep(${(SEA + 0.05).toFixed(3)}, ${(SEA + 0.3).toFixed(3)}, h0);
+      float ndl = max(dot(n, uSunDir), 0.);
+      float vis = ndl > 0. ? sunVis(xy, h0 + 0.003) : 0.;
+      // one sun; the only other light is what the lit sand throws back across a hollow, and a little sky
+      vec3 bdir = normalize(vec3(-uSunDir.x, 0.25, -uSunDir.z));
+      vec3 col = alb * (uSunCol * ndl * vis + uSunCol * alb * uBounce * max(dot(n, bdir), 0.) * (1. - vis * ndl))
+               + mix(alb, vec3(dot(alb, vec3(.333))), .7) * uSkyAmb * (0.45 + 0.55 * n.y);
+      // the cut face at the coast: strata
+      float cliff = smoothstep(0.75, 0.25, n.y) * (1. - sea);
+      col *= mix(1., 0.88 + 0.12 * step(0.5, fract(vW.y * 1.7)), cliff);
+      // the sea
+      vec3 vd = normalize(vW - uCam);
+      col = mix(col, vec3(0.012, 0.022, 0.035) + skyCol(reflect(vd, vec3(0,1,0))) * 0.06, sea);
+      // air
+      float d = length(vW - uCam);
+      float f = max(1. - exp(-d / uFogL), smoothstep(250., 580., d));
+      vec3 fc = skyCol(normalize(vec3(vd.x, 0.012 + 0.25 * max(vd.y, 0.), vd.z)));
+      gl_FragColor = vec4(mix(col, fc, f), 1.);
+    }` }));
+landMesh.frustumCulled = false; scene.add(landMesh);
+
+// ---------- output: HDR target, then one tone-mapping pass ----------
+let hdr = null;
+const postMat = new THREE.ShaderMaterial({ uniforms: { tHDR: { value: null }, uExp: { value: 1 }, uT: { value: 0 } }, vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D tHDR; uniform float uExp, uT; varying vec2 vUv;
+    vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec3 x = texture(tHDR, vUv).rgb * uExp;
+      float m = max(max(x.r, x.g), max(x.b, 1e-5)), mt = aces(vec3(m)).r;
+      vec3 c = x * (mt / m);
+      c = mix(c, vec3(mt), smoothstep(0.7, 1.0, mt) * 0.35);       // only the brightest sand turns pale
+      vec2 q = vUv - 0.5; c *= (1. - 0.45 * dot(q, q)) * (1. - 0.3 * smoothstep(0.17, 0., vUv.y));   // a darker foot, so the words keep their contrast
+      c = pow(c, vec3(1. / 2.2)) + (h(gl_FragCoord.xy + fract(uT) * 91.) - 0.5) / 255.;
+      gl_FragColor = vec4(c, 1.);
+    }` });
+const postScene = pass(postMat);
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false); renderer.getDrawingBufferSize(size);
+  hdr?.dispose(); hdr = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  postMat.uniforms.tHDR.value = hdr.texture; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// ---------- light: one sun on today's sunrise bearing ----------
+const lerpKeys = (keys, a) => { let i = 0; while (i < keys.length - 2 && a > keys[i + 1][0]) i++;
+  const [a0, v0] = keys[i], [a1, v1] = keys[i + 1], u = Math.min(1, Math.max(0, (a - a0) / (a1 - a0))); return v0.map((x, k) => x + (v1[k] - x) * u); };
+const SKYK = { // altitude deg -> zenith, horizon, glow toward the sun, belt, belt amount, sky fill
+  zen:  [[-1, [.002, .006, .026]], [2, [.005, .016, .068]], [6, [.011, .036, .135]], [14, [.03, .085, .26]]],
+  hor:  [[-1, [.02, .022, .038]], [2, [.05, .052, .078]], [6, [.1, .105, .14]], [14, [.2, .22, .27]]],
+  glow: [[-1, [.36, .11, .03]], [2, [.8, .3, .08]], [6, [.9, .45, .16]], [14, [.75, .55, .33]]],
+  belt: [[-1, [.06, .03, .045]], [2, [.12, .065, .08]], [6, [.08, .06, .07]], [14, [0, 0, 0]]],
+  amb:  [[-1, [.005, .009, .026]], [2, [.009, .017, .05]], [6, [.016, .03, .085]], [14, [.03, .055, .13]]],
+};
+function setSun(alt, az = world.sun.sunriseAz) {
+  const a = alt * D2R, A = az * D2R;
+  skyU.uSunDir.value.set(Math.cos(a) * Math.sin(A), Math.sin(a), -Math.cos(a) * Math.cos(A));
+  landU.uSunH.value.set(Math.sin(A), Math.cos(A)); landU.uTanA.value = Math.tan(a);
+  // colour through the air: Kasten-Young air mass, a light optical depth per channel
+  const m = 1 / (Math.max(Math.sin(a), -0.02) + 0.50572 * Math.pow(Math.max(alt, -1) + 6.07995, -1.6364));
+  const T = [0.05, 0.095, 0.19].map(t => Math.exp(-Math.max(m, 0) * t)), mx = Math.max(...T);
+  const I = 7.5 * Math.min(1, Math.max(0, (alt + 0.5) / 5.5));            // the light arrives slowly
+  skyU.uSunCol.value.setRGB(...T.map(t => I * t / mx));
+  const g = k => lerpKeys(SKYK[k], alt);
+  skyU.uZen.value.setRGB(...g('zen')); skyU.uHor.value.setRGB(...g('hor')); skyU.uGlow.value.setRGB(...g('glow'));
+  skyU.uBelt.value.setRGB(...g('belt')); skyU.uBeltAmt.value = Math.max(0, Math.min(1, (8 - alt) / 6)); landU.uSkyAmb.value.setRGB(...g('amb'));
+}
+
+// ---------- cameras ----------
+const R = world.rests;
+function rest(r, st = state) {                // [x, y, km above the land in the state on screen] -> three coords
+  const at = r.at ?? r[1], eye = r.eye ?? r[0];
+  return { eye: new THREE.Vector3(eye[0], landH(eye[0], eye[1], st) + eye[2], -eye[1]), at: new THREE.Vector3(at[0], landH(at[0], at[1], st) + at[2], -at[1]), fov: r.fov ?? r[2] };
+}
+function place(c) {
+  camera.position.copy(c.eye); camera.lookAt(c.at); camera.fov = c.fov; camera.updateProjectionMatrix();
+  landU.uCenter.value.set(c.eye.x, -c.eye.z); landU.uCam.value.copy(c.eye); sky.position.copy(c.eye);
+}
+
+// ---------- draw ----------
+function draw(t) {
+  const w = weights(state.rung);
+  landMat.uniforms.W.value.set(w[0], w[1], w[2], w[3]); landMat.uniforms.W4.value = w[4];
+  landMat.uniforms.uT.value = state.t; landMat.uniforms.uOpenAll.value = state.openAll;
+  renderer.setRenderTarget(landRT); renderer.render(landScene, orthoCam);
+  renderer.setRenderTarget(hdr); renderer.clear(); renderer.render(scene, camera);
+  postMat.uniforms.uT.value = t;
+  renderer.setRenderTarget(null); renderer.render(postScene, orthoCam);
+}
+
+const num = (k, d) => Q.has(k) ? +Q.get(k) : d;
+postMat.uniforms.uExp.value = num('exp', 0.62);
+
+// ---------- the sequence: first light at LOW, the morning warms, then the hold by hand at HIGH (CONCEPT 3, B0, B1, B4) ----------
+const ease = u => (u = Math.min(1, Math.max(0, u)), u < .5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
+const SUN = [[0, [-1]], [2, [1.5]], [6.5, [4.5]], [30, [8]], [999, [8]]];
+const LOW = rest(R.LOW, { rung: 4, t: 0, openAll: 0 }); LOW.eye.y = 1.2; LOW.at.y = num('lowat', -6.5); // over the plain; 6 deg lower than CONCEPT's LOW, so the land fills more of the frame
+const HIGH = rest(R.HIGH, { rung: 0, t: 99, openAll: 1 });                                       // over the real morning
+const W = {
+  L1: 'This land is a price: what a trip to work costs from each point.',
+  L2: 'It is never steeper than dry sand can stand: a kilometre’s walk can’t put a job more than a kilometre farther.',
+  hold: 'Hold anywhere: the morning if only distance mattered.',
+  auto: 'Holding it for you.',
+  L4: 'What came back is everything that matters besides distance.',
+  L5: 'I can’t see those things, so the model counts them as chance.',
+};
+const lineEl = document.getElementById('line'); let shown = null, fade = 0;
+function say(html) {
+  if (html === shown) return; shown = html; lineEl.classList.remove('on'); clearTimeout(fade);
+  fade = setTimeout(() => { lineEl.innerHTML = html; if (html) lineEl.classList.add('on'); }, 460);
+}
+const hold = { on: false, count: 0, auto: false, until: 0, released: -1 };
+let T = 0, last = 0, T0 = null;
+function setHold(on, auto = false) {
+  if (on === hold.on || T < 19) return;                      // the hold opens with its invitation
+  hold.on = on; if (on) { hold.count++; hold.auto = auto; hold.until = auto ? T + 4 : Infinity; } else hold.released = T;
+}
+let press = null;
+canvas.addEventListener('pointerdown', e => { press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => setHold(true), 250) }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => { if (press && !hold.on && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) { clearTimeout(press.timer); press = null; } });
+const letGo = () => { if (press) clearTimeout(press.timer); press = null; setHold(false); };
+canvas.addEventListener('pointerup', letGo); canvas.addEventListener('pointercancel', letGo);
+addEventListener('keydown', e => { if (e.repeat) return; if (e.code === 'KeyH') setHold(!hold.on); if (e.code === 'Space') { e.preventDefault(); setHold(true); } });
+addEventListener('keyup', e => { if (e.code === 'Space') setHold(false); });
+
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (T0 === null) T0 = ms - num('from', 0) * 1000;
+  const t = Q.has('freeze') ? +Q.get('freeze') : (ms - T0) / 1000, dt = Math.min(0.1, Math.max(0, t - last)); last = T = t;   // freeze: hold the clock, for stills
+  if (t > 27 && hold.count === 0) setHold(true, true);
+  if (hold.on && t > hold.until) setHold(false);
+  // the land: the held field opens place by place behind the front, then warms down the ladder; the hand raises it again
+  state.t = t; state.openAll = t > 8.4 ? 1 : 0;
+  state.rung = t < 7.7 ? 4 : t < 11.3 && hold.count === 0 ? 4 - (t - 7.7) / 0.9
+    : hold.on ? Math.min(4, state.rung + dt * 4 / 3) : Math.max(0, state.rung - dt * 2);
+  setSun(lerpKeys(SUN, t)[0]);
+  const u = ease((t - 6.5) / 5.5);
+  place({ eye: LOW.eye.clone().lerp(HIGH.eye, u), at: LOW.at.clone().lerp(HIGH.at, u), fov: LOW.fov + (HIGH.fov - LOW.fov) * u });
+  // words: none during a hold (P4), one at a time otherwise
+  const rel = hold.released < 0 ? -1 : t - hold.released;
+  say(hold.on ? (hold.auto ? W.auto : '') : rel >= 7.5 && rel < 15 ? `${W.L4}<br>${W.L5}` : rel >= 3 && rel < 15 ? W.L4 : rel >= 0 ? ''
+    : t >= 19 ? W.hold : t >= 15.5 ? W.L2 : t >= 12 ? W.L1 : '');
+  draw(t);
+}
+
+// ---------- still mode, for judging the look: ?still&rung=0..4&sun=deg&t=s&cam=NAME or eye=x,y,h&at=x,y,h&fov=deg ----------
+if (Q.has('still')) {
+  state.rung = num('rung', 4); state.t = num('t', 99); state.openAll = state.t >= 8.5 ? 1 : 0; setSun(num('sun', 4.5));
+  const r = Q.has('eye') ? [Q.get('eye').split(',').map(Number), Q.get('at').split(',').map(Number), num('fov', 55)] : R[Q.get('cam') || 'LOW'];
+  const c = rest(r); if (Q.get('cam') === 'LOW' || !Q.has('cam') && !Q.has('eye')) { c.eye.y = 1.2; c.at.y = 0.5 + (state.openAll ? landH(r.at[0], r.at[1]) : 0); }
+  place(c);
+  const loop = t => { draw(t / 1000); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+} else requestAnimationFrame(frame);
+window.__look = { state, hold: on => setHold(on), get t() { return T; } };
+</script>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

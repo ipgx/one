@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Repose, look 1: mass and material</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#06070a}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.ui{position:fixed;color:#f6efe5;text-shadow:0 0 16px rgba(8,10,16,.6),0 1px 2px rgba(8,10,16,.55);pointer-events:none}
+#count{left:30px;bottom:27px;font:400 13px/1 Consolas,"JetBrains Mono",ui-monospace,monospace;letter-spacing:.06em;opacity:.9}
+#line{left:30px;bottom:56px;max-width:34em;font:400 20px/1.4 "Sitka Text",Charter,"Iowan Old Style",Georgia,serif;opacity:0;transition:opacity .7s}
+#line small{display:block;font-size:14px;opacity:.85;margin-top:5px}
+#note{right:30px;bottom:27px;max-width:52em;text-align:right;font:400 12px/1.4 "Sitka Text",Georgia,serif;opacity:.8}
+#dbg{left:30px;top:24px;font:12px/1.4 Consolas,monospace;opacity:.8}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<div class="ui" id="count"></div>
+<div class="ui" id="line" aria-live="polite"></div>
+<div class="ui" id="note">Sketch. Heights come from preview/data, one km of price drawn as tan 34° = 0.6745 km. Staged, not solved: first light uncovers the held land by a rising level, and the hold blends the two mornings. Ripples, streaks, glints and dust are surface only.</div>
+<div class="ui" id="dbg"></div>
+<script type="module">
+import { loadData, heightAt } from '../data/load.js';
+
+const Q = new URLSearchParams(location.search), qn = (k, d) => Q.has(k) ? +Q.get(k) : d;
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+const ok = gl && gl.getExtension('EXT_color_buffer_float') && gl.getExtension('OES_texture_float_linear');
+if (!ok) { $('line').textContent = 'This sketch needs WebGL2 with float textures. The same facts are in plain.html.'; $('line').style.opacity = 1; }
+else run();
+
+async function run() {
+const D2R = Math.PI / 180;
+const { land, world } = await loadData();
+const V = land.vertical, B = land.box, TB = land.tile.box, F = land.fields, P = world.places, K = P.x.length;
+const T01 = land.tile.fields.base01, mask = land.mask;
+$('count').textContent = world.count.toLocaleString('en-US');
+
+// ---------- the held land: min over the 512 places of (|x - c| - g), the cone at the limit slope (CHECK.md item 3) ----------
+function heldRaw(x, y) { let m = Infinity; for (let j = 0; j < K; j++) { const d = Math.hypot(x - P.x[j], y - P.y[j]) - P.g2[j]; if (d < m) m = d; } return m; }
+const n2 = F.base2.n, cx = i => B.x0 + (i + 0.5) * (B.x1 - B.x0) / n2, cy = j => B.y0 + (j + 0.5) * (B.y1 - B.y0) / n2;
+let off = 0, cnt = 0;   // gauge: shift the cones so their mean over land is the computed field's (0)
+for (let j = 2; j < n2; j += 4) for (let i = 2; i < n2; i += 4) if (mask.data[j * n2 + i]) { off += heldRaw(cx(i), cy(j)) - F.base2.data[j * n2 + i]; cnt++; }
+off /= cnt;
+const heldAt = (x, y) => heldRaw(x, y) - off;
+// the dawn: the plain at the gauge, opened as min(held, L) minus its mean, so a hollow is always paid for by a rise
+const vals = new Float32Array(F.base2.data.filter((_, k) => mask.data[k])).sort(), N = vals.length;
+const pre = new Float64Array(N + 1); for (let i = 0; i < N; i++) pre[i + 1] = pre[i] + vals[i];
+const below = L => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (vals[m] < L) lo = m + 1; else hi = m; } return lo; };
+const meanMin = L => { const k = below(L); return (pre[k] + L * (N - k)) / N; };
+const Lmin = vals[0], Lmax = vals[N - 1];
+
+// ---------- GL plumbing ----------
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+const vao = gl.createVertexArray();
+function tex(w, h, ifmt, fmt, type, data, { filter = gl.LINEAR, wrapS = gl.CLAMP_TO_EDGE, mip = false } = {}) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (mip) gl.texStorage2D(gl.TEXTURE_2D, Math.log2(Math.max(w, h)) + 1, ifmt, w, h);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const field = f => tex(f.n, f.n, gl.R32F, gl.RED, gl.FLOAT, f.data);
+const fbo = t => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; };
+function program(fs) {
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+function draw(pr, target, w, h, set) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(0, 0, w, h); gl.useProgram(pr.p); gl.bindVertexArray(vao);
+  let unit = 0;
+  for (const [k, v] of Object.entries(set)) {
+    const loc = pr.u[k]; if (loc === undefined) continue;
+    if (v instanceof WebGLTexture) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v); gl.uniform1i(loc, unit++); }
+    else if (typeof v === 'number') (k[1] === 'I' ? gl.uniform1i : gl.uniform1f).call(gl, loc, v);
+    else if (v.length > 4) gl.uniform3fv(loc, v); else [, , gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][v.length].call(gl, loc, v);
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n';
+const BICUBIC = `
+vec4 cubicW(float v){vec4 n=vec4(1.,2.,3.,4.)-v;vec4 s=n*n*n;float x=s.x,y=s.y-4.*s.x,z=s.z-4.*s.y+6.*s.x;return vec4(x,y,z,6.-x-y-z)/6.;}
+float bicubic(sampler2D t,vec2 uv,float n){uv=uv*n-.5;vec2 f=fract(uv);uv-=f;vec4 xc=cubicW(f.x),yc=cubicW(f.y);
+ vec4 c=uv.xxyy+vec2(-.5,1.5).xyxy;vec4 s=vec4(xc.xz+xc.yw,yc.xz+yc.yw);vec4 o=(c+vec4(xc.yw,yc.yw)/s)/n;
+ float s0=texture(t,o.xz).r,s1=texture(t,o.yz).r,s2=texture(t,o.xw).r,s3=texture(t,o.yw).r;float sx=s.x/(s.x+s.y),sy=s.z/(s.z+s.w);
+ return mix(mix(s3,s2,sx),mix(s1,s0,sx),sy);}`;
+
+// 1. bake the held cones once, at 4096² over the model box (51 m cells)
+const NL = qn('res', 4096);
+const byX = Array.from({ length: K }, (_, j) => j).sort((a, b) => P.x[a] - P.x[b]), gmax = Math.max(...P.g2);   // sorted by x, so the bake can stop early
+const tP = tex(K, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, new Float32Array(byX.flatMap(j => [P.x[j], P.y[j], P.g2[j], 0])), { filter: gl.NEAREST });
+const tHeld = tex(NL, NL, gl.R32F, gl.RED, gl.FLOAT, null);
+const bake = program(HEAD + `uniform sampler2D tP;uniform vec4 uBox;uniform float uN;out vec4 o;
+void main(){vec2 p=uBox.xy+gl_FragCoord.xy/uN*uBox.zw;int lo=0,hi=${K - 1};while(lo<hi){int mi=(lo+hi)/2;if(texelFetch(tP,ivec2(mi,0),0).x<p.x)lo=mi+1;else hi=mi;}
+ float m=1e9;for(int j=lo;j<${K};j++){vec4 c=texelFetch(tP,ivec2(j,0),0);if(c.x-p.x-${gmax.toFixed(3)}>m)break;m=min(m,length(p-c.xy)-c.z);}
+ for(int j=lo-1;j>=0;j--){vec4 c=texelFetch(tP,ivec2(j,0),0);if(p.x-c.x-${gmax.toFixed(3)}>m)break;m=min(m,length(p-c.xy)-c.z);}o=vec4(m,0.,0.,1.);}`);
+const box4 = [B.x0, B.y0, B.x1 - B.x0, B.y1 - B.y0];
+const fHeld = fbo(tHeld);
+gl.enable(gl.SCISSOR_TEST);
+for (let s = 0; s < 8; s++) { gl.scissor(0, s * NL / 8, NL, NL / 8); draw(bake, fHeld, NL, NL, { tP, uBox: box4, uN: NL }); }
+gl.disable(gl.SCISSOR_TEST);
+gl.finish();   // the clock starts once the land is baked
+
+// 2. the real morning (beta = 0.1): the computed field and its 62.5 m tile around the home
+const tB01 = field(F.base01), tT01 = field(T01);
+const tMask = tex(mask.n, mask.n, gl.R8, gl.RED, gl.UNSIGNED_BYTE, mask.data.map(v => v * 255));
+const tile4 = [TB.x0, TB.y0, TB.x1 - TB.x0, TB.y1 - TB.y0];
+const tLand = tex(NL, NL, gl.RG32F, gl.RG, gl.FLOAT, null, { mip: true }), fLand = fbo(tLand);
+const compose = program(HEAD + BICUBIC + `
+uniform sampler2D tHeld,tB01,tT01,tMask;uniform vec4 uBox,uTile;uniform float uN,uL,uM,uDL,uDM,uS,uDS,uSea;uniform int uIMode;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy/uN,p=uBox.xy+uv*uBox.zw;float held=texelFetch(tHeld,ivec2(gl_FragCoord.xy),0).r-(${off.toFixed(6)});float H,dH;
+ if(uIMode==0){H=min(held,uL)-uM;dH=(held>uL?uDL:0.)-uDM;}
+ else{float warm=bicubic(tB01,uv,512.);vec2 tu=(p-uTile.xy)/uTile.zw;float edge=min(min(tu.x,1.-tu.x)*uTile.z,min(tu.y,1.-tu.y)*uTile.w);
+  if(edge>0.)warm+=(bicubic(tT01,tu,256.)-warm)*smoothstep(0.,1.5,edge);   // the 62.5 m tile around the home
+  H=mix(warm,held,uS);dH=(held-warm)*uDS;}
+ float land=smoothstep(.3,.7,texture(tMask,uv).r);o=vec4(mix(uSea,H,land),dH*land,0.,1.);}`);
+
+// 3. the sky: single scattering, Rayleigh and Mie, for the real sun, into a small table
+const ATMO = `
+const float RE=6360.,RA=6420.;const vec3 BR=vec3(5.8e-3,13.5e-3,33.1e-3);const float BM=7e-3;const vec3 BO=vec3(.650e-3,1.881e-3,.085e-3);float oz(float h){return max(0.,1.-abs(h-25.)/15.);}
+vec2 rsi(vec3 r0,vec3 rd,float sr){float b=dot(rd,r0),c=dot(r0,r0)-sr*sr,d=b*b-c;if(d<0.)return vec2(1e5,-1e5);d=sqrt(d);return vec2(-b-d,-b+d);}
+vec3 atmo(vec3 rd,vec3 sd,float I){vec3 r0=vec3(0.,0.,RE+.25);float tMax=rsi(r0,rd,RA).y;vec2 g0=rsi(r0,rd,RE);if(g0.x>0.)tMax=min(tMax,g0.x);
+ float ds=tMax/20.,mu=dot(rd,sd),g=.76,pR=3./(16.*3.14159)*(1.+mu*mu),pM=3./(8.*3.14159)*((1.-g*g)*(1.+mu*mu))/((2.+g*g)*pow(1.+g*g-2.*g*mu,1.5));
+ vec3 sR=vec3(0),sM=vec3(0);float oR=0.,oM=0.,oO=0.;
+ for(int i=0;i<20;i++){vec3 p=r0+rd*(float(i)+.5)*ds;float h=length(p)-RE,dR=exp(-h/8.)*ds,dM=exp(-h/1.2)*ds;oR+=dR;oM+=dM;oO+=oz(h)*ds;
+  float dl=rsi(p,sd,RA).y/8.,lR=0.,lM=0.,lO=0.;bool lit=true;
+  for(int j=0;j<8;j++){vec3 q=p+sd*(float(j)+.5)*dl;float hq=length(q)-RE;if(hq<0.){lit=false;break;}lR+=exp(-hq/8.)*dl;lM+=exp(-hq/1.2)*dl;lO+=oz(hq)*dl;}
+  if(lit){vec3 a=exp(-(BR*(oR+lR)+BM*1.1*(oM+lM)+BO*(oO+lO)));sR+=dR*a;sM+=dM*a;}}
+ return I*(sR*BR*pR+sM*BM*pM);}`;
+const tSky = tex(256, 128, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null, { wrapS: gl.REPEAT }), fSky = fbo(tSky);
+const skyProg = program(HEAD + ATMO + `uniform vec3 uSun;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy/vec2(256.,128.);float phi=uv.x*6.2831853,el=-.12+1.6908*uv.y*uv.y;o=vec4(atmo(vec3(sin(phi)*cos(el),cos(phi)*cos(el),sin(el)),uSun,20.),1.);}`);
+function sunLight(alt) {   // what reaches the ground from the sun at this altitude (same atmosphere)
+  const r0 = 6360.25, dy = Math.cos(alt), dz = Math.sin(alt), b = dz * r0;
+  if (b * b - (r0 * r0 - 6360 * 6360) > 0 && -b - Math.sqrt(b * b - (r0 * r0 - 6360 * 6360)) > 0) return [0, 0, 0];
+  const tmax = -b + Math.sqrt(b * b - (r0 * r0 - 6420 * 6420)), n = 96, ds = tmax / n; let oR = 0, oM = 0, oO = 0;
+  for (let i = 0; i < n; i++) { const s = (i + 0.5) * ds, h = Math.hypot(dy * s, r0 + dz * s) - 6360; oR += Math.exp(-h / 8) * ds; oM += Math.exp(-h / 1.2) * ds; oO += Math.max(0, 1 - Math.abs(h - 25) / 15) * ds; }
+  const BO = [0.650e-3, 1.881e-3, 0.085e-3];
+  return [5.8e-3, 13.5e-3, 33.1e-3].map((br, i) => 20 * Math.exp(-(br * oR + 7e-3 * 1.1 * oM + BO[i] * oO)));
+}
+
+// 4. the land itself: sphere tracing is exact here, because the land can never be steeper than tan 34° (the law is the marching bound)
+const main = program(HEAD + `
+uniform sampler2D tLand,tSky,tMask,tHeld,tT01;uniform vec3 uC[32];uniform int uINC,uIN4;uniform float uNear,uS,uOff,uL0,uM0;uniform int uIMode0;uniform vec4 uBox,uTile;uniform float uTexel,uV,uLh,uTop,uTanHalf,uTime,uExpo,uFlow,uDust,uPen,uZRef;
+uniform vec3 uEye,uFwd,uRight,uUp,uSun,uSunCol;uniform vec2 uRes;out vec4 frag;
+float hash12(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);return mix(mix(hash12(i),hash12(i+vec2(1,0)),u.x),mix(hash12(i+vec2(0,1)),hash12(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*vnoise(p);p=p*2.03+17.1;a*=.5;}return s;}
+vec2 land(vec2 p,float lod){return textureLod(tLand,(p-uBox.xy)/uBox.zw,lod).rg*uV;}
+float cones(vec2 p){float m=1e9;for(int j=0;j<uINC;j++)m=min(m,length(p-uC[j].xy)-uC[j].z);return m;}
+// the real morning near the home, read straight from its 62.5 m tile by Catmull-Rom: it keeps every sample and every 34° face exactly plane
+vec4 crw(float t){float t2=t*t,t3=t2*t;return .5*vec4(-t3+2.*t2-t,3.*t3-5.*t2+2.,-3.*t3+4.*t2+t,t3-t2);}
+float warmEnv(vec2 p){vec2 c=(p-uTile.xy)/uTile.zw*256.-.5,i=floor(c);vec4 wx=crw(c.x-i.x),wy=crw(c.y-i.y);ivec2 i0=ivec2(i);float m=0.;
+ for(int dy=0;dy<uIN4;dy++){float r=0.;for(int dx=0;dx<uIN4;dx++)r+=wx[dx]*texelFetch(tT01,clamp(i0+ivec2(dx-1,dy-1),ivec2(0),ivec2(255)),0).r;m+=wy[dy]*r;}
+ return m;}
+float tileIn(vec2 p){vec2 tu=(p-uTile.xy)/uTile.zw;return smoothstep(.3,1.5,min(min(tu.x,1.-tu.x)*uTile.z,min(tu.y,1.-tu.y)*uTile.w));}
+// how much of the land at p comes from the exact near field (1 near the eye, 0 beyond uNear)
+float wNear(vec2 p){float w=1.-smoothstep(uNear*.6,uNear,length(p-uEye.xy));return uIMode0==1?w:w*max(tileIn(p),uS);}
+float hTex(vec2 p,float lod){return textureLod(tLand,(p-uBox.xy)/uBox.zw,lod).r*uV;}
+vec4 cubicW(float v){vec4 n=vec4(1.,2.,3.,4.)-v;vec4 s=n*n*n;float x=s.x,y=s.y-4.*s.x,z=s.z-4.*s.y+6.*s.x;return vec4(x,y,z,6.-x-y-z)/6.;}
+float bicubicL(sampler2D t,vec2 uv,float lod){float l=floor(lod),n=${NL}./exp2(l);uv=uv*n-.5;vec2 f=fract(uv);uv-=f;vec4 xc=cubicW(f.x),yc=cubicW(f.y);
+ vec4 c=uv.xxyy+vec2(-.5,1.5).xyxy;vec4 s=vec4(xc.xz+xc.yw,yc.xz+yc.yw);vec4 o=(c+vec4(xc.yw,yc.yw)/s)/n;
+ float s0=textureLod(t,o.xz,l).r,s1=textureLod(t,o.yz,l).r,s2=textureLod(t,o.xw,l).r,s3=textureLod(t,o.yw,l).r;float sx=s.x/(s.x+s.y),sy=s.z/(s.z+s.w);
+ return mix(mix(s3,s2,sx),mix(s1,s0,sx),sy);}
+// near the eye: the cones exactly, and the warm land from its samples; beyond, the 4096² texture (51 m)
+float hAtX(vec2 p,float lod,bool sm){vec2 uv=(p-uBox.xy)/uBox.zw;float h=sm?bicubicL(tLand,uv,lod):textureLod(tLand,uv,lod).r,d=length(p-uEye.xy);
+ if(d<uNear){float wr=1.-smoothstep(uNear*.6,uNear,d);
+  if(uIMode0==1)h=mix(h,min(cones(p),uL0)-uM0,wr);
+  else{float ww=wr*tileIn(p),c=uS>.001?cones(p):0.;
+   if(ww>0.)h=mix(h,mix(warmEnv(p),c,uS),ww);else if(uS>.001)h+=uS*wr*(c-((sm?bicubicL(tHeld,uv,0.):textureLod(tHeld,uv,0.).r)-uOff));}}
+ return h*uV;}
+float hAt(vec2 p,float lod){return hAtX(p,lod,false);}
+float hS(vec2 p,float lod){return hAtX(p,lod,true);}   // smooth, for shading normals only
+vec3 sky(vec3 d){float el=asin(clamp(d.z,-1.,1.));return texture(tSky,vec2(atan(d.x,d.y)/6.2831853,sqrt(clamp((el+.12)/1.6908,0.,1.)))).rgb;}
+float lodAt(float t){return max(0.,log2(max(t*2.*uTanHalf/uRes.y,1e-7)/uTexel));}
+float shadow(vec3 p,vec3 l){float den=uLh*length(l.xy)-l.z;if(den<=0.)return 1.;float res=1.,s=.003;
+ for(int i=0;i<64;i++){vec3 q=p+l*s;float d=q.z-hAt(q.xy,lodAt(s*.35));res=min(res,uPen*d/s);if(res<.002||q.z>uTop||s>260.)break;s+=clamp(d/den,.003+.004*s,9.);}
+ return smoothstep(0.,1.,res);}
+float occl(vec2 q,float z,float lod){float a=0.;for(int i=0;i<7;i++){float ang=float(i)*.8976+.4;vec2 d=vec2(cos(ang),sin(ang));
+ float s1=(hTex(q+d*.18,lod+2.)-z)/.18,s2=(hTex(q+d*.9,lod+3.5)-z)/.9,s3=(hTex(q+d*3.,lod+5.)-z)/3.;float s=max(max(s1,s2),max(s3,0.));a+=s*s/(1.+s*s);}
+ return 1.-a/7.;}
+vec3 aces(vec3 x){return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){
+ vec2 ndc=gl_FragCoord.xy/uRes*2.-1.;vec3 rd=normalize(uFwd+ndc.x*uTanHalf*uRes.x/uRes.y*uRight+ndc.y*uTanHalf*uUp),ro=uEye;
+ float den=uLh*length(rd.xy)-rd.z,t=0.,tp=0.;bool hit=false;
+ if(den>1e-5){if(rd.z<0.&&ro.z>uTop)t=tp=max(0.,(ro.z-uTop)/-rd.z-.001);   // no land stands above uTop: start there
+  for(int i=0;i<420;i++){vec3 p=ro+rd*t;float d=p.z-hAt(p.xy,lodAt(t));if(d<0.){hit=true;break;}
+  if(t>520.||(p.z>uTop&&rd.z>0.))break;tp=t;t+=max(d/den,.0004*t+.0015+.0016*max(t-20.,0.));}}
+ vec3 col;float fogT=1.;
+ if(hit){for(int i=0;i<8;i++){float tm=.5*(tp+t);vec3 p=ro+rd*tm;if(p.z-hAt(p.xy,lodAt(tm))<0.)t=tm;else tp=tm;}
+  vec3 p=ro+rd*t;float lod=lodAt(t),fp=t*2.*uTanHalf/uRes.y,e=uTexel*exp2(lod)*.9;vec2 q=p.xy;
+  vec2 hc=land(q,lod);e=max(fp,(1.-wNear(q))*uTexel*exp2(lod)*.6+.0015);
+  vec2 g=vec2(hS(q+vec2(e,0.),lod)-hS(q-vec2(e,0.),lod),hS(q+vec2(0.,e),lod)-hS(q-vec2(0.,e),lod))/(2.*e);
+  vec3 n=normalize(vec3(-g,1.)),nn=n;float lc=lod+2.,ec=uTexel*exp2(lc)*.9;vec2 gc=vec2(hAt(q+vec2(ec,0.),lc)-hAt(q-vec2(ec,0.),lc),hAt(q+vec2(0.,ec),lc)-hAt(q-vec2(0.,ec),lc))/(2.*ec);
+  float r=min(length(g),length(gc))/uV,rs=max(length(g),length(gc))/uV,rate=abs(hc.y);
+  float sea=texture(tMask,(q-uBox.xy)/uBox.zw).r;
+  vec3 alb=vec3(.66,.50,.33)*(1.+.22*(fbm(q*.31)-.5))*(1.+.08*(fbm(q*2.7+3.)-.5));
+  // wind ripples on the gentle faces (surface only)
+  float lam=.016,fr=(1.-smoothstep(.32,.62,r))*(1.-smoothstep(.035,.16,fp/lam));
+  if(fr>0.){vec2 wd=normalize(vec2(.52,.85));float th=6.2831853*(dot(q,wd)/lam+fbm(q*.7)*1.1+fbm(q*13.)*.35+fbm(q*60.)*.18);
+   float dr=cos(th)+.45*cos(2.*th+.9);float f2=(1.-smoothstep(.1,.4,fp/.0065));float th2=6.2831853*(dot(q,normalize(vec2(.62,.78)))/.0065+fbm(q*31.)*1.3);
+   vec2 gr=wd*(dr*.22*fr+cos(th2)*.12*f2*fr);nn=normalize(n+vec3(-gr,0.));}
+  // grainflow on faces at the angle of repose; it runs downhill while the land moves
+  float fs=smoothstep(.8,.96,r);
+  if(fs>0.){vec2 up=g/max(length(g),1e-6),ac=vec2(-up.y,up.x);float fl=uFlow,st=0.,lb=0.,sa=0.;
+   for(int k=-3;k<=3;k++){float o=float(k);st+=vnoise((q+up*(o*.03-fl*.06))/.006);lb+=vnoise((q+up*(o*.16-fl*.12))/.045);sa+=vnoise((q+up*(o*.02-fl*.25))/.004);}
+   st=st/7.-.5;lb=lb/7.-.5;sa=sa/7.-.5;   // noise averaged along the fall line: streaks that follow the slope, and run down it while the land moves
+   float vis=1.-smoothstep(.2,.9,fp/.006);alb*=1.+((.16*vis+.05)*st+.22*lb)*fs;nn=normalize(nn+vec3(ac*st*.05*fs*vis,0.));
+   alb*=1.+.3*smoothstep(.0,.6,rate)*fs*sa*vis;}
+  float ndl=max(dot(nn,uSun),0.),sh=ndl>0.?shadow(p+n*(.002+.001*t),uSun):0.;
+  float ao=occl(q,p.z,lod);
+  vec3 skyUp=sky(vec3(0.,0.,1.)),skyH=sky(normalize(vec3(nn.xy+1e-4,.18)));
+  vec3 amb=mix(skyH,skyUp,clamp(nn.z*nn.z*.7+.2,0.,1.))*3.14159*pow(ao,1.7);
+  float away=clamp(-dot(normalize(n.xy+1e-5),normalize(uSun.xy)),0.,1.)*(1.-n.z*.6);
+  vec3 bounce=alb*uSunCol*(.11*away*ao*(1.-smoothstep(.0,.7,n.z-.55))+.13*(1.-ao)*clamp(uSun.z*5.,0.,1.));   // lit walls light the shadowed ones
+  col=alb/3.14159*(uSunCol*ndl*sh+amb+bounce);
+  if(t<6.){vec2 c=floor(q/.0011);if(hash12(c)>.982){vec3 nj=normalize(nn+vec3(hash12(c+7.1)-.5,hash12(c+3.3)-.5,0.)*1.6);
+   col+=uSunCol*pow(max(dot(reflect(-uSun,nj),-rd),0.),600.)*9.*sh*(1.-smoothstep(1.,6.,t));}}
+  if(sea<.5){vec3 rf=reflect(rd,vec3(0,0,1));float Fr=.02+.98*pow(1.-max(-rd.z,0.),5.);col=mix(vec3(.012,.025,.04)*skyUp*3.,sky(rf),Fr);}
+  // aerial perspective: exponential height fog, densest low, its colour the sky's at the horizon
+  float b=1./3.2,a=(1./75.)*(1.+uDust*.6),k=b*rd.z;float od=a*exp(-b*(ro.z-uZRef))*(abs(k)<1e-4?t:(1.-exp(-k*t))/k)+t/130.;
+  fogT=exp(-od);vec3 fc=sky(normalize(vec3(rd.xy,.16)))*.92+uSunCol*.010*pow(max(dot(normalize(vec3(rd.xy,0.)),normalize(vec3(uSun.xy,0.))),0.),6.);fc=mix(fc,uSunCol*vec3(.10,.085,.07)+fc*.55,clamp(uDust*.35,0.,.3));
+  col=col*fogT+fc*(1.-fogT);
+ }else{col=sky(rd);float cs=dot(rd,uSun);col+=uSunCol*smoothstep(.999986,.999993,cs)*60.;
+  if(rd.z>.004){vec2 cp=rd.xy/rd.z*9.;vec2 w=normalize(vec2(.8,-.6));vec2 cq=vec2(dot(cp,w),dot(cp,vec2(-w.y,w.x)));   // a cirrus deck 9 km up
+   float c=fbm(cq*vec2(.035,.16)+fbm(cq*.05)*1.6)-.52;c=smoothstep(.04,.4,c)*smoothstep(.004,.06,rd.z)*(1.-smoothstep(.12,.32,rd.z));
+   vec3 cc=uSunCol*(.07+.5*pow(max(cs,0.),8.))+sky(vec3(0,0,1))*1.4;col=mix(col,cc,c*.4);}}
+ vec3 wb=uSunCol/max(dot(uSunCol,vec3(.2126,.7152,.0722)),1e-4);col/=mix(vec3(1.),wb,.32);col*=uExpo;col=aces(col);col=pow(col,vec3(1./2.2));
+ col+=(hash12(gl_FragCoord.xy+fract(uTime*7.31)*131.)-.5)*.045*(1.-col)*(col+.15);
+ vec2 vv=ndc*vec2(.8,1.);col*=1.-.32*pow(dot(vv,vv)*.5,1.4);
+ frag=vec4(col,1.);}`);
+
+// ---------- the beat ----------
+const RESTS = {   // eye x, y (km from downtown), height above the land below (km), bearing, pitch, vertical fov
+  dawn: { x: qn('dx', -33.2), y: qn('dy', -18.9), h: qn('dh', 1.1), b: qn('db', 64), p: qn('dp', -7.5), f: qn('df', 50), vx: qn('dvx', 0.045), vy: qn('dvy', -0.03) },
+  hold: { x: qn('hx', -29.6), y: qn('hy', -21.8), h: qn('hh', 0.6), hs: qn('hs', 0.15), b: qn('hb', 54), p: qn('hp', 3), f: qn('hf', 66) },   // on the lower wall of place 242's hollow, facing the city
+};
+const T = { open: 0.4, core: qn('tc', 6.6), edge: 9.2, warm: qn('tw', 9.8), warmEnd: qn('tw', 9.8) + 4.4, hold: qn('tw', 9.8) + 4.8 };
+const ease = x => (x = Math.min(1, Math.max(0, x)), x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const lerpT = (t, k) => { if (t <= k[0][0]) return k[0][1]; for (let i = 1; i < k.length; i++) if (t <= k[i][0]) { const [t0, a] = k[i - 1], [t1, b] = k[i]; return a + (b - a) * (t - t0) / (t1 - t0); } return k[k.length - 1][1]; };
+// the far, deep hollows open first and fast; the core around the eye opens slowly; the road-less edges last
+const Lof = t => t < T.open ? Lmin : t < 1.3 ? Lmin + (-7.2 - Lmin) * ((t - T.open) / (1.3 - T.open)) ** 1.5
+  : t < T.core ? -7.2 + 6.6 * ((t - 1.3) / (T.core - 1.3)) ** 0.9 : -0.6 + (Lmax + 0.6) * ease((t - T.core) / (T.edge - T.core)) ** 2;
+const st = { mode: 0, L: Lmin, m: Lmin, dL: 0, dm: 0, s: 1, v: 0, dS: 0, sun: 0, flow: 0, dust: 0, holding: false, auto: 0, heldOnce: false, released: -1 };
+function landAt(x, y) {   // the current land, km of price (the CPU twin of the compose pass, bilinear)
+  if (st.mode === 0) return Math.min(heldAt(x, y), st.L) - st.m;
+  let warm = heightAt(F.base01, B, x, y);
+  const edge = Math.min(x - TB.x0, TB.x1 - x, y - TB.y0, TB.y1 - y);
+  if (edge > 0) warm += (heightAt(T01, TB, x, y) - warm) * Math.min(1, edge / 1.5);
+  return warm + (heldAt(x, y) - warm) * st.s;
+}
+const ground = (x, y) => { let m = -Infinity; for (const [a, b] of [[0, 0], [.12, 0], [-.12, 0], [0, .12], [0, -.12]]) m = Math.max(m, landAt(x + a, y + b)); return m * V; };
+const cam = { x: 0, y: 0, z: null, b: 0, p: 0, f: 50, zRef: 0 };
+let lastL = Lmin, lastS = 1;
+function update(t, dt) {
+  st.sun = qn('sun', lerpT(t, [[0, 1.4], [2, 2.4], [6.5, 4.5], [T.warm, 6], [T.hold, 9], [T.hold + 4, 13], [T.hold + 60, 15]]));
+  if (t < T.warm) { st.mode = 0; st.L = Lof(t); st.m = meanMin(st.L); st.dL = dt > 0 ? (st.L - lastL) / dt : 0; st.dm = st.dL * below(st.L) / N; lastL = st.L; st.s = 1; }
+  else {
+    st.mode = 1; let target;
+    if (t < T.warmEnd) { st.s = 1 - ease((t - T.warm) / (T.warmEnd - T.warm)); }
+    else {
+      if (!st.heldOnce && !st.holding && t > T.hold + 9 && st.auto === 0) { st.auto = t; say('Holding it for you.'); }
+      const auto = st.auto > 0 && t - st.auto < 4.5;
+      target = (st.holding || auto) ? 1 : 0;
+      const w = target > st.s ? 1.6 : 2.4, acc = w * w * (target - st.s) - 2 * w * st.v;   // a heavy spring: the land lags the hand, then settles
+      st.v += acc * dt; st.s = Math.min(1, Math.max(0, st.s + st.v * dt)); if (Q.has('s')) { st.s = +Q.get('s'); st.v = 0; }
+    }
+    st.dS = dt > 0 ? (st.s - lastS) / dt : 0; lastS = st.s;
+  }
+  const moving = st.mode === 0 ? Math.abs(st.dL) / 3 : Math.abs(st.dS) * 4;
+  st.flow += dt * Math.min(1.5, moving * 0.9);
+  st.dust += (Math.min(0.5, (st.mode === 1 && t >= T.hold ? moving * 0.2 : 0)) - st.dust) * Math.min(1, dt * 1.5);   // moving sand raises dust; the held, settled land is clear
+  // camera: a slow sideways drift at dawn (the near crest slides past the far ones), then the glide down to the hold
+  const d = RESTS.dawn, h = RESTS.hold, sw = ease((t - T.warm) / (T.warmEnd - T.warm));
+  const dx = d.x + d.vx * Math.min(t, T.warm), dy = d.y + d.vy * Math.min(t, T.warm);
+  cam.x = dx + (h.x - dx) * sw; cam.y = dy + (h.y - dy) * sw;
+  const hh = Math.exp(Math.log(d.h) + (Math.log(h.h) - Math.log(d.h)) * sw) + (t >= T.warmEnd ? (h.hs - h.h) * st.s : 0);   // held, the eye settles toward the floor
+  let db = h.b - d.b; db -= 360 * Math.round(db / 360);
+  cam.b = d.b + db * sw; cam.p = d.p + (h.p - d.p) * sw; cam.f = d.f + (h.f - d.f) * sw;
+  const g = ground(cam.x, cam.y), want = g + hh;
+  if (cam.z === null || Q.has('t')) { cam.z = want; cam.zRef = g; }
+  else { cam.z = Math.max(g + 0.6 * hh, cam.z + (want - cam.z) * Math.min(1, dt * 3.5)); cam.zRef += (g - cam.zRef) * Math.min(1, dt * 2); }
+}
+
+// ---------- words: no words during a hold (P4) ----------
+function say(html, small) { const el = $('line'); el.innerHTML = html + (small ? `<small>${small}</small>` : ''); el.style.opacity = 1; }
+const hush = () => { $('line').style.opacity = 0; };
+let invited = false, answered = -1;
+function words(t) {
+  if (!invited && t >= T.hold) { invited = true; say('Hold anywhere: the morning if only distance mattered.', 'Keyboard: hold Space, or press H.'); }
+  if (st.auto > 0 && t - st.auto >= 4.5 && st.released < st.auto) st.released = st.auto + 4.5;
+  if (st.holding || (st.auto > 0 && t - st.auto < 4.5 && t - st.auto > 1)) hush();
+  if (st.released > 0 && answered !== st.released && t - st.released > 3 && !st.holding) { answered = st.released; say('What came back is everything that matters besides distance.'); }
+}
+
+// ---------- the hand ----------
+let clock = qn('start', 0);
+const canHold = () => clock >= T.hold - 0.5;
+const press = () => { if (!canHold()) return; st.holding = true; st.heldOnce = true; };
+const lift = () => { if (st.holding) { st.holding = false; st.released = clock; } };
+canvas.addEventListener('pointerdown', e => { press(); try { canvas.setPointerCapture(e.pointerId); } catch {} });
+addEventListener('pointerup', lift); addEventListener('pointercancel', lift); addEventListener('blur', lift);
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); press(); } if (e.code === 'KeyH' && !e.repeat) st.holding ? lift() : press(); });
+addEventListener('keyup', e => { if (e.code === 'Space') lift(); });
+
+// ---------- frame ----------
+const scale = qn('scale', 1);
+function resize() { const w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
+let last = 0, frames = 0, fpsT = 0, fps = 0, lastKey = '', lastSun = null;
+const texel = Math.hypot(B.x1 - B.x0, B.y1 - B.y0) / Math.SQRT2 / NL;
+const hmax = Math.max(Lmax, F.base01.landMax) * V + 0.5;
+window.__look = { st, cam, landAt, heldAt, off, RESTS, T };
+function frame(now) {
+  if (!last) last = fpsT = now;
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;   // the first frame's stamp can precede setup's end
+  clock = Q.has('t') ? +Q.get('t') : clock + dt;
+  update(clock, dt); words(clock); resize();
+  const key = [st.mode, st.L.toFixed(5), st.s.toFixed(5)].join();
+  if (key !== lastKey) {
+    const sea = st.mode === 0 ? Math.min(Lmin, st.L) - st.m : F.base01.landMin + (Lmin - F.base01.landMin) * st.s;
+    draw(compose, fLand, NL, NL, { tHeld, tB01, tT01, tMask, uBox: box4, uTile: tile4, uN: NL, uL: st.L, uM: st.m, uDL: st.dL, uDM: st.dm, uS: st.s, uDS: st.dS, uSea: sea, uIMode: st.mode });
+    gl.bindTexture(gl.TEXTURE_2D, tLand); gl.generateMipmap(gl.TEXTURE_2D); lastKey = key;
+  }
+  const alt = st.sun * D2R, az = world.sun.sunriseAz * D2R, sun = [Math.sin(az) * Math.cos(alt), Math.cos(az) * Math.cos(alt), Math.sin(alt)];
+  if (st.sun !== lastSun) { draw(skyProg, fSky, 256, 128, { uSun: sun }); lastSun = st.sun; }
+  const b = cam.b * D2R, p = cam.p * D2R, fwd = [Math.sin(b) * Math.cos(p), Math.cos(b) * Math.cos(p), Math.sin(p)], right = [Math.cos(b), -Math.sin(b), 0];
+  const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+  const near = Array.from({ length: K }, (_, j) => j).sort((a, c) => Math.hypot(P.x[a] - cam.x, P.y[a] - cam.y) - Math.hypot(P.x[c] - cam.x, P.y[c] - cam.y)).slice(0, 32);
+  const uC = new Float32Array(near.flatMap(j => [P.x[j], P.y[j], P.g2[j] + off]));
+  draw(main, null, canvas.width, canvas.height, { tLand, tSky, tMask, tHeld, tT01, uTile: tile4, 'uC[0]': uC, uINC: 32, uIN4: 4, uNear: 11, uS: st.mode === 0 ? 1 : st.s, uOff: off, uL0: st.L, uM0: st.m, uIMode0: st.mode === 0 ? 1 : 0, uBox: box4, uTexel: texel, uV: V, uLh: V * 1.06, uTop: st.mode === 0 ? (Math.min(st.L, Lmax) - st.m) * V + 0.002 : hmax,
+    uTanHalf: Math.tan(cam.f * D2R / 2), uTime: now / 1000, uExpo: qn('expo', 0.8), uFlow: st.flow, uDust: st.dust, uPen: 60, uZRef: cam.zRef,
+    uEye: [cam.x, cam.y, cam.z], uFwd: fwd, uRight: right, uUp: up, uSun: sun, uSunCol: sunLight(alt), uRes: [canvas.width, canvas.height] });
+  frames++; if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; }
+  if (Q.has('debug')) $('dbg').textContent = `t ${clock.toFixed(2)}  fps ${fps.toFixed(0)}  mode ${st.mode}  L ${st.L.toFixed(2)}  s ${st.s.toFixed(2)}  sun ${st.sun.toFixed(1)}  cam ${cam.x.toFixed(2)},${cam.y.toFixed(2)},${cam.z.toFixed(2)}`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>
