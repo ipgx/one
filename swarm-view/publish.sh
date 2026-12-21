@@ -14,7 +14,7 @@ once() {
     if [ -n "$(git status --porcelain)" ]; then
       git add -A && git commit -q -m "Update the reference board
 
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>" \
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" \
         && git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q origin main 2>/dev/null \
         && res="pushed $(git log --oneline -n 1 | cut -c1-7)" || res="PUSH FAILED"
     else res="nothing new"; fi

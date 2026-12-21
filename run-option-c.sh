@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# Round-2 pipeline for Option C: every role is GPT 6.3 Astra through the Codex CLI, ultra effort.
+# Round-2 pipeline on GPT 6.3 Astra through the Codex CLI, ultra effort: every role of Option C, and Option A's preview.
+# OPTION=A bash run-option-c.sh preview   Option A's own model (Fable) hit its usage limit part-way; the owner said: "Use GPT 6.3 Astra CLI to get this preview done".
 # One stage per run:  bash run-option-c.sh direct | preview | core | works   (preview: a quick mockup for the owner to judge; it is not the build)
 # After every job a gate reviewer (prompts/gate.md) keeps or fires the agent; a fired agent is replaced by a different one, at most 3 hires per job.
 # Steps run one at a time (parallel Codex sessions ran the machine out of memory). Safe to re-run: a finished step leaves a marker in _swarm/done/ and is skipped. Progress: _swarm/progress.txt
 # Test the control flow without Codex:  DRY=1 DRYDIR=<empty folder> PAUSE=0 bash run-option-c.sh direct
 STAGE="${1:?stage: direct | preview | core | works}"
-D="${DRYDIR:-~/Documents/Projects_2026/Archive/100X/Portfolio-Website-Biomorphic/round-2/option-c-gpt}"
+O="${OPTION:-C}"; HANDOVER=""
+LEAD1="Lead with mass: stone, water and weight, the near edge passing the far one."
+LEAD2="Lead with light: one hard sun, one ray, darkness that still casts a shadow."
+LEAD3="Lead with the instrument: brass, a ruled curve, a scale a body can stand inside."
+case "$O" in
+  C) F=option-c-gpt;;
+  A) F=option-a-fable
+     LEAD1="Lead with mass and material: weight, surface, the near edge passing the far one."
+     LEAD2="Lead with light: one source, deep shadow, and what the light picks out."
+     LEAD3="Lead with scale: one small thing against something vast, and the camera that crosses between them."
+     HANDOVER="This option was researched and directed by another model, which ran out of usage in the middle of the preview. The owner has asked you, GPT 6.3 Astra, to finish the preview. Keep the director's concept: you are making its preview, not a new idea. Three things to know. (1) preview/data/ is finished and checked: use it, and read preview/data/CHECK.md, part 1 first, because it corrects two heights in CONCEPT.md and says what a drawn line really does to the sky. (2) The director never answered the red team. Read concepts/red-team.md whole. Where it or CHECK.md shows that something in the first two minutes is false, out of sight or without weight, follow them; everywhere else follow CONCEPT.md. (3) preview/look-1, look-2 and look-3 hold unfinished sketches by the earlier agents, never captured.";;
+  *) echo "no such option here: $O"; exit 2;;
+esac
+D="${DRYDIR:-~/Documents/Projects_2026/Archive/100X/Portfolio-Website-Biomorphic/round-2/$F}"
 S="$D/_swarm"; mkdir -p "$S/done" "$D/reviews"; cd "$D" || exit 1
 MAX=3
 say() { echo "$(date '+%m-%d %H:%M') $*" >> "$S/progress.txt"; }
@@ -34,9 +48,10 @@ dry() { # stands in for Codex: every gate fires once, then keeps
 step() {
   local label="$1" try note=""
   [ -e "$S/done/$label" ] && return 0
-  local p="You are the $2 for Option C of a portfolio redesign (round 2).
+  local p="You are the $2 for Option $O of a portfolio redesign (round 2).
 Your option folder is the current working directory: $D
 Read, in this order: ../BRIEF.md, OPTION.md, then ../prompts/$3 and do the part headed \"$4\".
+$HANDOVER
 ${5:-}
 An earlier agent may have left partial work for this job on disk (a run was interrupted). Check first and build on what is sound.
 The owner can write to your team directly: if OWNER-MESSAGES.md exists in your option folder, read it before you start and once more before you finish. Do what applies to your job, and answer each note you act on with two or three plain lines appended to OWNER-REPLIES.md (say which note, and sign with your role).
@@ -127,11 +142,11 @@ if [ "$STAGE" = preview ]; then
   # Not the build: everything stays in preview/. Three rival looks run side by side; the rest one at a time.
   mkdir -p "$D/preview"
   step pv-data "preview data keeper" preview.md "Preview data"
-  step pv-look-1 "preview sketcher (look 1)" preview.md "Preview look" "Your number is 1. Lead with mass: stone, water and weight, the near edge passing the far one." &
+  step pv-look-1 "preview sketcher (look 1)" preview.md "Preview look" "Your number is 1. $LEAD1" &
   sleep 20
-  step pv-look-2 "preview sketcher (look 2)" preview.md "Preview look" "Your number is 2. Lead with light: one hard sun, one ray, darkness that still casts a shadow." &
+  step pv-look-2 "preview sketcher (look 2)" preview.md "Preview look" "Your number is 2. $LEAD2" &
   sleep 20
-  step pv-look-3 "preview sketcher (look 3)" preview.md "Preview look" "Your number is 3. Lead with the instrument: brass, a ruled curve, a scale a body can stand inside." &
+  step pv-look-3 "preview sketcher (look 3)" preview.md "Preview look" "Your number is 3. $LEAD3" &
   together pv-look-1 pv-look-2 pv-look-3
   step pv-gate-look "gate reviewer (you choose between three looks)" preview.md "Preview look gate"
   for hire in 1 2; do

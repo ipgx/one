@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repose: the preview</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: "JB Mono"; src: url("../films/nli/assets/fonts/JetBrainsMono-400.woff2") format("woff2"); font-display: swap; }
+  html, body { margin: 0; height: 100%; background: #05070b; overflow: hidden; }
+  canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+  .t { position: fixed; color: #f3ece1; font: 20px/1.4 "Sitka Text", Charter, "Iowan Old Style", Georgia, serif; font-synthesis: none;
+       text-shadow: 0 0 2px rgba(3, 5, 9, .95), 0 0 9px rgba(3, 5, 9, .8), 0 0 22px rgba(3, 5, 9, .55); }
+  #line { left: 40px; bottom: 118px; max-width: 34em; opacity: 0; transition: opacity 450ms ease; pointer-events: none; }
+  #line.on { opacity: 1; transition-duration: 700ms; }
+  #line::before { content: ""; position: absolute; inset: -40px -80px -30px -70px; z-index: -1;   /* the foot under the words, darker, so they read over lit sand */
+                  background: radial-gradient(closest-side, rgba(3, 5, 9, .66), rgba(3, 5, 9, .42) 60%, rgba(3, 5, 9, 0)); }
+  #line small { display: block; margin-top: 6px; font: 13px/1.4 "JB Mono", ui-monospace, monospace; color: #ddd5c8; }
+  #count { left: 40px; bottom: 34px; font: 13px/1 "JB Mono", ui-monospace, monospace; letter-spacing: .02em; color: #e9e2d6; pointer-events: none; }
+  #sig { right: 40px; bottom: 28px; max-width: 21em; text-align: right; font-size: 15px; line-height: 1.3; color: #e9e2d6; }
+  #sig small { display: block; font-size: 12px; line-height: 1.4; color: #d8d0c3; margin-top: 4px; }
+  #sig a { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  #note { left: 40px; top: 22px; max-width: calc(100vw - 80px); font-size: 12px; line-height: 1.45; color: #e2dbcf; pointer-events: none;
+          text-shadow: 0 0 1px rgba(3, 5, 9, 1), 0 0 3px rgba(3, 5, 9, .95), 0 0 9px rgba(3, 5, 9, .9), 0 0 18px rgba(3, 5, 9, .7); }
+  #beat { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(640px, 46vw); display: flex; align-items: center; gap: 14px; }
+  #beat button { flex: none; background: rgba(8, 10, 14, .55); color: #f3ece1; border: 1px solid rgba(243, 236, 225, .4); border-radius: 2px;
+                 font: 14px/1 "Sitka Text", Charter, Georgia, serif; padding: 9px 14px; cursor: pointer; }
+  #beat button:disabled { opacity: .3; cursor: default; }
+  #beat button:focus-visible { outline: 2px solid #3d8bff; outline-offset: 2px; }
+  #cap { flex: 1; text-align: center; font-size: 14px; line-height: 1.4; color: #ece5d9; }
+  #cap b { display: block; font-weight: normal; font-size: 12px; letter-spacing: .02em; color: #cbc3b6; margin-bottom: 2px; }
+  #rec { position: fixed; right: 40px; top: 84px; width: 360px; max-height: calc(100vh - 230px); overflow: auto; box-sizing: border-box; padding: 22px 26px 20px;
+         background: rgba(7, 9, 13, .88); color: #eee7db; font: 15px/1.5 "Sitka Text", Charter, Georgia, serif; font-synthesis: none;
+         transform: translateX(440px); transition: transform 700ms cubic-bezier(.65, 0, .35, 1); }
+  #rec.on { transform: none; }
+  #rec h2 { font-size: 25px; line-height: 1.2; font-weight: normal; margin: 0 0 14px; }
+  #rec dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0 0 16px; font-size: 13px; line-height: 1.4; }
+  #rec dt { color: #b3ab9e; } #rec dd { margin: 0; }
+  #rec p { margin: 0 0 14px; }
+  #rec a { color: #9cc2ff; text-underline-offset: 3px; }
+</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three/build/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="A desert made of what a trip to work costs from every point in Central Florida."></canvas>
+<div class="t" id="note">Preview: the land is the price of a trip to work, computed from the real road network; first light, sky, haze, ripples and the heap are staged.</div>
+<div class="t" id="line" aria-live="polite"></div>
+<div class="t" id="count"></div>
+<div class="t" id="sig">Parag Gupta, PTP, RSP1<small>Senior Transportation Planner/Modeler at Traffic &amp; Mobility Consultants in Orlando, Florida</small><small><a href="../plain.html">The same facts, plainly</a></small></div>
+<nav id="beat" aria-label="Preview beats"><button id="back" type="button">Back</button><div id="cap" aria-live="polite"><b id="bn"></b><span id="bs"></span></div><button id="next" type="button">Next</button></nav>
+<aside id="rec" aria-live="polite"></aside>
+<script type="module">
+import * as THREE from 'three';
+import { loadRepose, heightAt } from './data/repose.js';
+
+const Q = new URLSearchParams(location.search), num = (k, d) => Q.has(k) ? +Q.get(k) : d;
+const $ = id => document.getElementById(id);
+const D = await loadRepose();
+const V = D.V, B = D.box, PL = D.places, K = D.K, L0 = D.L0, ALIGN = D.align, D2R = Math.PI / 180;
+const BW = B.x1 - B.x0, BH = B.y1 - B.y0, TB = D.tile.box, F = D.fields;
+const SEA = num('sea', -9);   // the still sea at the Atlantic: a drawn level, not data
+// where no trip starts the price stops 2 km above the highest home's in each state (direction-2 fix 4(a)); one constant a frame keeps the law
+const CAPK = [D.caps.base01, D.caps.base02, D.caps.base05, D.caps.base1, D.caps.base2];
+const capOf = s => { let v = 0; s.w.forEach((w, k) => v += w * CAPK[k]); return s.mv > 0 ? v + ((1 - s.hm) * D.caps.move01 + s.hm * D.caps.move2 - v) * s.mv : v; };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), lerp = (a, b, t) => a + (b - a) * t;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = u => (u = clamp(u, 0, 1), u < .5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
+const fmt = (v, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+$('count').textContent = `${D.count.toLocaleString('en-US')} trips to work`;
+
+// ================= the land on the CPU: the same formula as the GPU's landP, for the camera, the grain and the lines =================
+const softmin2 = (a, b) => { const m = Math.min(a, b); return m - 0.5 * Math.log(Math.exp(-2 * (a - m)) + Math.exp(-2 * (b - m))); };
+const LN = D.labels.n;
+function cone(x, y, moved) {             // held land in closed form: the lowest of the cones |p - c_j| - g_j (3 x 3 labels; exact, CHECK.md)
+  const L = moved ? D.labels.movedData : D.labels.heldData, g = moved ? PL.g2Move : PL.g2;
+  const ci = Math.floor((x - B.x0) / BW * LN), cj = Math.floor((y - B.y0) / BH * LN); let m = Infinity, arg = 0;
+  for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+    const p = L[clamp(cj + b, 0, LN - 1) * LN + clamp(ci + a, 0, LN - 1)], v = Math.hypot(x - PL.x[p], y - PL.y[p]) - g[p];
+    if (v < m) { m = v; arg = p; }
+  }
+  return [m, arg];
+}
+const tileW = (x, y) => sstep(0.2, 1.5, Math.min(x - TB.x0, TB.x1 - x, y - TB.y0, TB.y1 - y));
+const warm01 = (x, y) => { const h = heightAt(F.base01, B, x, y), w = tileW(x, y); return w > 0 ? lerp(h, heightAt(D.tile.base01, TB, x, y), w) : h; };
+const maskG = { n: D.mask.n, data: D.mask.data };
+// first light: rows arrive in the order the computation runs (the visitor's own place, then by distance from the home), each digs its cone
+const ORDER = PL.order, TARR = new Float32Array(K), DIG = 0.6;
+TARR[ORDER[0]] = 1.6; for (let i = 1; i < K; i++) TARR[ORDER[i]] = 2.6 + 4.9 * Math.sqrt((i + 0.5) / K);   // k(t) = round(512 ((t - 2.6) / 4.9)^2)
+const digOff = (j, t) => t < TARR[j] ? 1e4 : L0 * (1 - sstep(0, 1, (t - TARR[j]) / DIG));                 // a constant shift of a cone keeps the law
+function dawnW(x, y, t) { let m = L0 + 3; for (let i = 0; i < K; i++) { const j = ORDER[i]; if (t < TARR[j]) break; m = Math.min(m, Math.hypot(x - PL.x[j], y - PL.y[j]) + digOff(j, t)); } return m; }
+const S = { w: [0, 0, 0, 0, 1], mv: 0, hm: 0, dawn: 1, dawnT: 0 };
+function landPrice(x, y, s = S) {
+  const qx = clamp(x, B.x0, B.x1), qy = clamp(y, B.y0, B.y1), ext = Math.hypot(x - qx, y - qy);   // beyond the box: a walk at one km per km
+  let h = 0;
+  if (s.w[0]) h += s.w[0] * warm01(qx, qy);
+  if (s.w[1]) h += s.w[1] * heightAt(F.base02, B, qx, qy);
+  if (s.w[2]) h += s.w[2] * heightAt(F.base05, B, qx, qy);
+  if (s.w[3]) h += s.w[3] * heightAt(F.base1, B, qx, qy);
+  if (s.w[4]) h += s.w[4] * cone(qx, qy, false)[0];
+  if (s.mv > 0) { let hm = s.hm < 1 ? (1 - s.hm) * heightAt(F.move01, B, qx, qy) : 0; if (s.hm > 0) hm += s.hm * cone(qx, qy, true)[0]; h += (hm - h) * s.mv; }
+  h = softmin2(h + ext, capOf(s)) + ALIGN;
+  if (s.dawn > 0) h += (softmin2(L0, dawnW(qx, qy, s.dawnT) + ext) - h) * s.dawn;
+  const sea = 1 - sstep(0.3, 0.7, heightAt(maskG, B, qx, qy));
+  return h + (SEA + ALIGN - h) * sea * (1 - s.dawn);
+}
+const landZ = (x, y, s) => V * landPrice(x, y, s);
+
+// ================= renderer, textures, shared uniforms =================
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, num('dpr', 1.25)));
+renderer.autoClear = false; renderer.setClearColor(0x000000, 0);
+const ftex = f => { const t = new THREE.DataTexture(f.data, f.n, f.n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+const itex = d => { const t = new THREE.DataTexture(d, LN, LN, THREE.RedIntegerFormat, THREE.UnsignedShortType); t.internalFormat = 'R16UI'; t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; };
+const vtex = (data, w) => { const t = new THREE.DataTexture(data, w, 1, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; };
+const tMask = new THREE.DataTexture(Uint8Array.from(D.mask.data, v => v * 255), D.mask.n, D.mask.n, THREE.RedFormat, THREE.UnsignedByteType);
+tMask.minFilter = tMask.magFilter = THREE.LinearFilter; tMask.needsUpdate = true;
+const plData = new Float32Array(4 * K); for (let j = 0; j < K; j++) plData.set([PL.x[j], PL.y[j], PL.g2[j], PL.g2Move[j]], 4 * j);
+const BYX = Array.from({ length: K }, (_, j) => j).sort((a, b) => PL.x[a] - PL.x[b]);
+const pxData = new Float32Array(4 * K); BYX.forEach((j, i) => pxData.set([PL.x[j], PL.y[j], 1e4, j], 4 * i));
+const tPx = vtex(pxData, K);
+const rtOpt = { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
+const rtGlob = new THREE.WebGLRenderTarget(2048, 2048, rtOpt), rtDet = new THREE.WebGLRenderTarget(2048, 2048, rtOpt), rtDawn = new THREE.WebGLRenderTarget(1024, 1024, rtOpt);   // the fine bake: 32 km at 15.6 m, so shadows stay crisp well into the view (review fix 14); at first light, when it is rebaked every other frame, 16 km
+const U = {
+  tF0: { value: ftex(F.base01) }, tF1: { value: ftex(F.base02) }, tF2: { value: ftex(F.base05) }, tF3: { value: ftex(F.base1) }, tFm: { value: ftex(F.move01) },
+  tTile: { value: ftex(D.tile.base01) }, tMask: { value: tMask }, tPl: { value: vtex(plData, K) }, tPx: { value: tPx },
+  tLab: { value: itex(D.labels.heldData) }, tLabM: { value: itex(D.labels.movedData) },
+  uBox: { value: new THREE.Vector4(B.x0, B.y0, BW, BH) }, uTileBox: { value: new THREE.Vector4(TB.x0, TB.y0, TB.x1 - TB.x0, TB.y1 - TB.y0) },
+  uW: { value: new THREE.Vector4() }, uW4: { value: 1 }, uMv: { value: 0 }, uHm: { value: 0 }, uDawn: { value: 1 },
+  uAlign: { value: ALIGN }, uL0: { value: L0 }, uCap: { value: 15 }, uSea: { value: SEA + ALIGN }, uV: { value: V },
+  uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
+  uGlow: { value: new THREE.Color() }, uBelt: { value: new THREE.Color() }, uBeltAmt: { value: 0 }, uSkyAmb: { value: new THREE.Color() },
+  uSunH: { value: new THREE.Vector2() }, uTanA: { value: 0 }, uEye: { value: new THREE.Vector3() }, uCenter: { value: new THREE.Vector2() },
+  tGlob: { value: rtGlob.texture }, tDet: { value: rtDet.texture }, uDet: { value: new THREE.Vector4(0, 0, 1, 1) },
+  uPx: { value: 0.001 }, uFlow: { value: 0 }, uFogA: { value: num('foga', 1 / 90) }, uHs: { value: num('hs', 6) }, uZ0: { value: num('z0', -3) }, uFar: { value: num('far', 300) }, uHaze: { value: num('haze', 90) },
+  uBounce: { value: num('bounce', 0.006) }, uPen: { value: 40 }, uPenK: { value: num('penk', 40) }, uAmb: { value: num('amb', 1) }, uFlat: { value: 0 }, uDip: { value: 0 }, uFan: { value: new THREE.Vector4(0, Math.PI, 0.004, Math.log(640 / 0.004)) },
+};
+
+// ================= GLSL: the land (one formula everywhere), the sky, light =================
+const LAND = /* glsl */`
+uniform sampler2D tF0, tF1, tF2, tF3, tFm, tTile, tMask, tPl, tPx;
+uniform highp usampler2D tLab, tLabM;
+uniform vec4 uBox, uTileBox, uW;
+uniform float uW4, uMv, uHm, uDawn, uAlign, uL0, uCap, uSea, uV;
+float softmin2(float a, float b){ float m = min(a, b); return m - 0.5 * log(exp(-2. * (a - m)) + exp(-2. * (b - m))); }
+vec2 bUV(vec2 p){ return (p - uBox.xy) / uBox.zw; }
+// a cubic B-spline over the field's samples: no stair-steps along diagonal creases; a positive kernel, so the slope law still holds
+vec4 cubicW(float v){ vec4 n = vec4(1., 2., 3., 4.) - v, s = n * n * n; float x = s.x, y = s.y - 4. * s.x, z = s.z - 4. * s.y + 6. * s.x; return vec4(x, y, z, 6. - x - y - z) / 6.; }
+float bicubic(sampler2D t, vec2 uv, float n){ uv = uv * n - .5; vec2 f = fract(uv); uv -= f; vec4 xc = cubicW(f.x), yc = cubicW(f.y);
+  vec4 c = uv.xxyy + vec2(-.5, 1.5).xyxy, s = vec4(xc.xz + xc.yw, yc.xz + yc.yw), o = (c + vec4(xc.yw, yc.yw) / s) / n;
+  float s0 = texture(t, o.xz).r, s1 = texture(t, o.yz).r, s2 = texture(t, o.xw).r, s3 = texture(t, o.yw).r, sx = s.x / (s.x + s.y), sy = s.z / (s.z + s.w);
+  return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy); }
+float fld(sampler2D t, vec2 p, float n){ return bicubic(t, bUV(p), n); }
+float tileW(vec2 p){ vec2 u = (p - uTileBox.xy) / uTileBox.zw; return smoothstep(0.2, 1.5, min(min(u.x, 1. - u.x), min(u.y, 1. - u.y)) * uTileBox.z); }
+float warm01(vec2 p){ float h = fld(tF0, p, 1024.), w = tileW(p); return w > 0. ? mix(h, bicubic(tTile, (p - uTileBox.xy) / uTileBox.zw, 512.), w) : h; }
+float coneH(vec2 p){ ivec2 c = ivec2(floor(bUV(p) * 1024.)); float m = 1e9;
+  for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++){ int j = int(texelFetch(tLab, clamp(c + ivec2(a, b), ivec2(0), ivec2(1023)), 0).r);
+    vec4 P = texelFetch(tPl, ivec2(j, 0), 0); m = min(m, length(p - P.xy) - P.z); }
+  return m; }
+float coneM(vec2 p){ ivec2 c = ivec2(floor(bUV(p) * 1024.)); float m = 1e9;
+  for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++){ int j = int(texelFetch(tLabM, clamp(c + ivec2(a, b), ivec2(0), ivec2(1023)), 0).r);
+    vec4 P = texelFetch(tPl, ivec2(j, 0), 0); m = min(m, length(p - P.xy) - P.w); }
+  return m; }
+// first light: the lowest arrived cone (|p - c| plus its digging shift), places sorted by x so the search stops early
+vec2 gDawnG; float gDawnW;   // the last dawnW: the unit vector from its lowest arrived cone (its gradient) and its value
+float dawnW(vec2 p){ float m = uL0 + 3.; vec2 gg = vec2(0.); int lo = 0, hi = 511;
+  while (lo < hi){ int mi = (lo + hi) >> 1; if (texelFetch(tPx, ivec2(mi, 0), 0).x < p.x) lo = mi + 1; else hi = mi; }
+  for (int j = lo; j < 512; j++){ vec4 c = texelFetch(tPx, ivec2(j, 0), 0); if (c.x - p.x > m) break; float v = length(p - c.xy) + c.z; if (v < m) { m = v; gg = p - c.xy; } }
+  for (int j = lo - 1; j >= 0; j--){ vec4 c = texelFetch(tPx, ivec2(j, 0), 0); if (p.x - c.x > m) break; float v = length(p - c.xy) + c.z; if (v < m) { m = v; gg = p - c.xy; } }
+  gDawnG = gg / max(length(gg), 1e-6); gDawnW = m;
+  return m; }
+// the land in km of price: one weight per field for the whole land (never a per-place clock), so every frame keeps the slope law
+float gOver;   // how far the land of the last landP call stands above the cap (the land fragment fades capped land, a drawing choice, into the air)
+float landP(vec2 p){
+  vec2 q = clamp(p, uBox.xy, uBox.xy + uBox.zw); float ext = length(p - q), h = 0.;
+  if (uW.x > 0.) h += uW.x * warm01(q);
+  if (uW.y > 0.) h += uW.y * fld(tF1, q, 512.);
+  if (uW.z > 0.) h += uW.z * fld(tF2, q, 512.);
+  if (uW.w > 0.) h += uW.w * fld(tF3, q, 512.);
+  if (uW4 > 0.) h += uW4 * coneH(q);
+  if (uMv > 0.){ float hm = uHm < 1. ? (1. - uHm) * fld(tFm, q, 1024.) : 0.; if (uHm > 0.) hm += uHm * coneM(q); h = mix(h, hm, uMv); }
+  gOver = h + ext - uCap; h = softmin2(h + ext, uCap) + uAlign;
+  if (uDawn > 0.) h = mix(h, softmin2(uL0, dawnW(q) + ext), uDawn);
+  float sea = uDawn < 1. ? 1. - smoothstep(0.3, 0.7, bicubic(tMask, bUV(q), 1024.)) : 0.;   // the county edge as a smooth curve, not the mask's 0.2 km stair (no sea at first light)
+  return mix(h, uSea, sea * (1. - uDawn));
+}`;
+const LIGHT = /* glsl */`
+uniform vec3 uSunDir, uSunCol, uZen, uHor, uGlow, uBelt, uSkyAmb, uEye; uniform float uDip;
+uniform float uBeltAmt, uTanA, uFogA, uHs, uZ0, uPen, uPenK, uAmb, uFar, uHaze;
+uniform vec2 uSunH;
+uniform sampler2D tGlob, tDet; uniform vec4 uDet;
+vec3 skyCol(vec3 v){
+  float h = max(v.z + uDip, 0.);   // elevation above the true horizon, which a high eye sees below the level: no band at the level
+  vec2 va = normalize(v.xy + 1e-6), sa = normalize(uSunDir.xy + 1e-6);
+  float ca = dot(va, sa), mu = dot(v, uSunDir);
+  vec3 c = mix(uHor, uZen, pow(h, 0.3));
+  float toward = pow(0.5 + 0.5 * ca, 5.);
+  c += uGlow * toward * exp(-h * 9.) + uGlow * 0.1 * toward * exp(-h * 2.5);
+  c += uSunCol * (0.035 * pow(max(mu, 0.), 24.) + 0.012 * pow(max(mu, 0.), 4.));
+  float away = pow(0.5 - 0.5 * ca, 2.) * uBeltAmt;                 // the earth's shadow, and the pink band above it
+  c = mix(c, uHor * 0.55, away * (1. - smoothstep(0.0, 0.05, h)));
+  c += uBelt * away * smoothstep(0.03, 0.07, h) * (1. - smoothstep(0.07, 0.2, h));
+  c += uSunCol * 6. * smoothstep(0.99996, 0.99999, mu);
+  return c;
+}
+// the land's heights for shadows: a fine bake around the view, blended over its outer tenth into the whole box's bake (both from landP)
+float hS(vec2 p){ vec2 u = (p - uDet.xy) / uDet.zw;
+  float w = smoothstep(0., 0.1, min(min(u.x, 1. - u.x), min(u.y, 1. - u.y))), h;
+  if (w >= 1.) h = texture(tDet, u).r;                                         // one fetch inside the fine bake, one outside, two in the blend
+  else { h = texture(tGlob, clamp((p - uBox.xy) / uBox.zw, 0., 1.)).r; if (w > 0.) h = mix(h, texture(tDet, u).r, w); }
+  return h; }
+// the sun, marched over the land: the land's own slope bound (drawn, at most tan 34 deg) makes each step safe
+float sunVis(vec2 xy, float h0){
+  if (uTanA < -0.01) return 0.;
+  float res = 1., pen = uPen / (1. + length(xy - uEye.xy) / uPenK);   // softer edges far off, where the baked land is coarse
+  float t = 0.015 * (1. + fract(sin(dot(xy, vec2(12.9898, 78.233)) * 1e3) * 43758.5453));   // a jittered start turns step banding into grain; from 15 m on, past the fine bake's texel error
+  for (int i = 0; i < 84; i++){
+    float gap = h0 + t * uTanA - hS(xy + uSunH * t) + t * t / 12742.;
+    res = min(res, pen * gap / max(t, 0.02));   // the first 20 m of the march judge by 20 m: the bake's texels make no grid in the penumbra
+    if (res < 0. || t > 230.) break;
+    t += clamp(gap / (uV * 1.06 - uTanA), 0.004 + 0.008 * t, 9.);
+  }
+  return clamp(res, 0., 1.);
+}
+// air: thicker low down, its colour the sky's near the horizon in the view's direction; x adds depth (the drawn sea and the land beyond the model's box)
+vec3 airX(vec3 col, vec3 P, float x){
+  vec3 vd = P - uEye; float d = length(vd); vd /= d;
+  float k = max((P.z - uEye.z) / uHs, -3.), fz = abs(k) < 1e-3 ? 1. : (1. - exp(-k)) / k;   // no deeper than 3 scale heights below the eye: price drawn as depth is not air
+  float od = uFogA * d * exp(-(uEye.z - uZ0) / uHs) * fz + d / uFar + pow(d / uHaze, 3.);   // and a horizon that dissolves into the sky
+  float T = exp(-od);
+  return mix(skyCol(vd), col * T + skyCol(normalize(vec3(vd.xy, 0.015 + 0.25 * max(vd.z, 0.))) - vec3(0., 0., uDip)) * (1. - T), exp(-x));   // x fades it into the very sky behind it
+}
+vec3 air(vec3 col, vec3 P){ return airX(col, P, 0.); }`;
+
+// ================= passes =================
+const fsGeo = new THREE.BufferGeometry(); fsGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const fsVS = `varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0., 1.); }`;
+const pass = mat => { const s = new THREE.Scene(), m = new THREE.Mesh(fsGeo, mat); m.frustumCulled = false; s.add(m); return s; };
+const bakeMat = new THREE.ShaderMaterial({ uniforms: { ...U, uArea: { value: new THREE.Vector4() } }, vertexShader: fsVS, depthTest: false, depthWrite: false,
+  fragmentShader: LAND + `uniform vec4 uArea; varying vec2 vUv; void main(){ gl_FragColor = vec4(uV * landP(uArea.xy + vUv * uArea.zw), 0., 0., 1.); }` });
+const bakeScene = pass(bakeMat);
+function bake(rt, x0, y0, w, h) { bakeMat.uniforms.uArea.value.set(x0, y0, w, h); renderer.setRenderTarget(rt); renderer.render(bakeScene, orthoCam); }
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1500); camera.up.set(0, 0, 1);
+// the sky, behind everything
+const skyMat = new THREE.ShaderMaterial({ uniforms: { ...U, uInvVP: { value: new THREE.Matrix4() } }, depthTest: false, depthWrite: false,
+  vertexShader: `varying vec2 vN; void main(){ vN = position.xy; gl_Position = vec4(position.xy, 0.9999, 1.); }`,
+  fragmentShader: LAND + LIGHT + `uniform mat4 uInvVP; varying vec2 vN; void main(){ vec4 w = uInvVP * vec4(vN, 1., 1.); gl_FragColor = vec4(skyCol(normalize(w.xyz / w.w - uEye)), 0.); }` });
+const sky = new THREE.Mesh(fsGeo, skyMat); sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+
+// the land: a fan of rings around the eye, fine near and coarse far, displaced by landP itself (exact at every distance). Each frame the fan spans
+// only the view's azimuths (all of them when the ground below the eye is in view) and starts just short of the nearest land in view (place()),
+// so its rings and spokes are fine enough that far crests keep their line (review fix 11)
+function fanGrid(NT, NR) {
+  const pos = new Float32Array((NT + 1) * NR * 3); let p = 0;
+  for (let k = 0; k < NR; k++) for (let m = 0; m <= NT; m++) { pos[p++] = m / NT; pos[p++] = k / (NR - 1); pos[p++] = 0; }
+  const idx = new Uint32Array((NR - 1) * NT * 6); let i = 0;
+  for (let k = 0; k < NR - 1; k++) for (let m = 0; m < NT; m++) { const a = k * (NT + 1) + m, b = a + 1, c = a + NT + 1, d = c + 1; idx[i++] = a; idx[i++] = c; idx[i++] = b; idx[i++] = b; idx[i++] = c; idx[i++] = d; }   // counter-clockwise seen from above
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); return g;
+}
+const landMat = new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: LAND + `uniform vec2 uCenter; uniform vec3 uEye; uniform vec4 uFan; varying vec3 vW; varying float vZu;
+    void main(){ float th = uFan.x + (position.x - .5) * 2. * uFan.y, r = uFan.z * exp(uFan.w * position.y);   // uFan: centre angle, half span, r0, ln(r1 / r0)
+      vec2 xy = uCenter + r * vec2(cos(th), sin(th)); float z = uV * landP(xy), d = length(xy - uEye.xy);
+      vZu = z; vW = vec3(xy, z - d * d / 12742.);                              // the earth's curvature, from the eye
+      gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.); }`,
+  fragmentShader: LAND + LIGHT + /* glsl */`
+    uniform float uPx, uFlow, uBounce, uFlat; varying vec3 vW; varying float vZu;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+    void main(){
+      vec2 xy = vW.xy; float d = length(vW - uEye);
+      float sea = (1. - smoothstep(0.3, 0.7, bicubic(tMask, bUV(clamp(xy, uBox.xy, uBox.xy + uBox.zw)), 1024.))) * (1. - uDawn);
+      float e = max(max(0.0012, d * uPx * (1.1 + d / 70.)), 0.02 * (1. - uW4) * (1. - uDawn));   // about a pixel, so crests stay sharp; at least 20 m where filtered fields shape the land (their 1/256-texel filter steps would stripe the normal)
+      float hs; vec2 gr;                                                        // km of price per km
+      if (uDawn >= 1.) { float hc = landP(xy); gr = exp(-2. * (gDawnW - hc)) * gDawnG; hs = 4. * hc; }   // first light: one call, its gradient in closed form (a soft minimum of the plain and straight cones)
+      else { float hx1 = landP(xy + vec2(e, 0.)), hx0 = landP(xy - vec2(e, 0.)), hy1 = landP(xy + vec2(0., e)), hy0 = landP(xy - vec2(0., e));
+        gr = vec2(hx1 - hx0, hy1 - hy0) / (2. * e); hs = hx1 + hx0 + hy1 + hy0; }
+      float steep = length(gr);                                                // 1 = the angle of repose
+      vec3 n = normalize(vec3(-uV * gr * (1. - 0.8 * uFlat), 1.));          // at a work the land's own folds step back (its ripples stay), so the stone carries the contrast
+      vec3 col;
+      if (sea > 0.5) {
+        vec3 vd = normalize(vW - uEye), rf = reflect(vd, vec3(0, 0, 1));
+        float fr = 0.02 + 0.98 * pow(1. - max(-vd.z, 0.), 5.);
+        col = mix(vec3(0.010, 0.022, 0.035) * 0.6, skyCol(rf) * 0.55, fr);
+      } else {
+        // wind ripples: shading only, never height; they cross gentle sand and fade on slip faces and where a pixel cannot hold them
+        vec2 wd = normalize(vec2(0.3, 0.95)), rip = vec2(0.);
+        float gz = max(abs(dot(normalize(vW - uEye), n)), 0.08);                // how obliquely this pixel sees the sand: a grazing look packs more ripple into a pixel
+        for (int k = 0; k < 3; k++) {
+          float lam = k == 0 ? 0.034 : k == 1 ? 0.013 : 0.21;
+          vec2 w = k == 2 ? normalize(wd + vec2(0.25, 0.)) : wd;
+          float ph = dot(xy, w) / lam + (k == 2 ? 0.9 * vnoise(xy * 0.5) : 2.4 * vnoise(xy * (k == 0 ? 1.6 : 3.4)) + 1.7 * vnoise(xy * 6.5) + 0.7 * vnoise(xy * 21.));
+          float fw = d * uPx / (lam * gz),   /* cycles a pixel, grazing angles included (smooth, not per triangle): no moire close to the eye */ c = cos(6.2832 * ph), amp = 0.35 + 0.65 * vnoise(xy * 0.6 + float(k) * 3.);
+          rip += w * (1. - smoothstep(0.12, 0.38, fw)) * amp * (k == 0 ? 0.1 : k == 1 ? 0.06 : 0.02) * (c + 0.45 * c * c - 0.2);
+        }
+        rip *= 1. - smoothstep(0.45, 0.8, steep);
+        // grainflow: on faces at the angle of repose, streaks down the fall line; they run downhill only while the land moves
+        vec2 g = normalize(-gr + 1e-6), acr = vec2(-g.y, g.x), cell = floor(xy / 1.6), fc2 = fract(xy / 1.6);
+        fc2 = fc2 * fc2 * (3. - 2. * fc2);
+        float sk = 0., sw = 0.;
+        for (int k = 0; k < 4; k++) {
+          vec2 o = vec2(float(k & 1), float(k >> 1)), Lk = (cell + o) * 1.6, dk = xy - Lk;
+          float wk = mix(1. - fc2.x, fc2.x, o.x) * mix(1. - fc2.y, fc2.y, o.y);
+          sk += wk * (vnoise(vec2(dot(dk, acr) * 48., dot(dk, g) * 1.7 - uFlow * 1.3) + hash(Lk) * 97.) - 0.5); sw += wk * wk;
+        }
+        sk = sk / sqrt(sw) * smoothstep(0.82, 0.97, steep) * (1. - smoothstep(0.3, 0.8, d * uPx * 48. / gz));
+
+        n = normalize(n / n.z + vec3(-rip, 0.) + vec3(acr, 0.) * sk * 0.09);
+        // sand: one albedo, a slow +-7% variation; nothing here carries data
+        vec3 alb = vec3(0.66, 0.50, 0.33) * (1. + 0.14 * (vnoise(xy * 0.35) - 0.5) + 0.06 * (vnoise(xy * 2.3) - 0.5) + 0.16 * sk);
+        float h0 = max(uV * 0.25 * hs, hS(xy)) + 0.002 + 1.6 * e * uV;   // start above the pixel's own slope and above the bake (which lags a moving land by a frame or two), so nothing shadows itself
+        float ndl = max(dot(n, uSunDir), 0.), vis = ndl > 0. ? (uFlat < 0.999 ? mix(sunVis(xy, h0), 1., uFlat) : 1.) : 0.;
+        vec3 bdir = normalize(vec3(-uSunDir.xy, 0.25));
+        col = alb * uSunCol * ndl * vis                                        // one sun
+            + mix(alb, vec3(dot(alb, vec3(0.333))), 0.6) * uSkyAmb * uAmb * (0.55 + 0.45 * n.z)   // shadow is lit by the sky's own blue
+            + alb * alb * uSunCol * uBounce * max(dot(n, bdir), 0.) * (1. - vis * ndl);   // and a little warm light thrown back from lit sand
+        col *= mix(1., 0.88 + 0.12 * step(0.5, fract(vZu * 1.7)), smoothstep(1.5, 3., steep));   // the cut face at the coast: strata
+      }
+      float ext = length(xy - clamp(xy, uBox.xy, uBox.xy + uBox.zw));   // the drawn sea, the land beyond the box and the capped land are not data: far off they dissolve into the air (review fix 10)
+      float xs = max(sea, smoothstep(0., 6., ext)) * d / 12., xc = smoothstep(-6., 0.5, gOver) * (1. - uDawn) * max(d - ${num('capd', 60).toFixed(1)}, 0.) / 10.;   // near the cap, far off: the plateau edge melts into the haze
+      gl_FragColor = vec4(airX(col, vW, max(xs, xc)), 0.);
+    }` });
+const landMesh = new THREE.Mesh(fanGrid(num('nt', 768), num('nr', 2700)), landMat); landMesh.frustumCulled = false; scene.add(landMesh);
+
+// ================= cobalt: only what the visitor caused (self-lit; alpha marks it so the tone curve leaves it alone) =================
+const COBALT = new THREE.Color('#3D8BFF');   // three converts to linear
+function ribbon(n, col = COBALT, flag = true) {
+  const g = new THREE.BufferGeometry(), f3 = () => new THREE.BufferAttribute(new Float32Array(2 * n * 3), 3);
+  g.setAttribute('position', f3()); g.setAttribute('aPrev', f3()); g.setAttribute('aNext', f3());
+  const side = new Float32Array(2 * n), idx = [];
+  for (let i = 0; i < n; i++) { side[2 * i] = 1; side[2 * i + 1] = -1; }
+  for (let i = 0; i < n - 1; i++) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  g.setAttribute('aSide', new THREE.BufferAttribute(side, 1)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: 2 }, uCol: { value: col }, uA: { value: 1 }, uFlag: { value: flag ? 1 : 0 } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: /* glsl */`attribute vec3 aPrev, aNext; attribute float aSide; uniform vec2 uRes; uniform float uW;
+      void main(){ mat4 M = projectionMatrix * viewMatrix; vec4 c = M * vec4(position, 1.), a = M * vec4(aPrev, 1.), b = M * vec4(aNext, 1.);
+        vec2 sc = c.xy / c.w * uRes, sa = a.xy / a.w * uRes, sb = b.xy / b.w * uRes;
+        vec2 dd = length(sb - sc) > 1e-3 ? normalize(sb - sc) : normalize(sc - sa + 1e-6);
+        if (length(sc - sa) > 1e-3 && length(sb - sc) > 1e-3) dd = normalize(normalize(sc - sa) + normalize(sb - sc) + 1e-6);
+        c.xy += vec2(-dd.y, dd.x) * aSide * 0.5 * uW / uRes * c.w; gl_Position = c; }`,
+    fragmentShader: `uniform vec3 uCol; uniform float uA, uFlag; void main(){ gl_FragColor = vec4(uCol, uA * uFlag + (1. - uFlag) * 0.); }`,
+  }));
+  if (!flag) { m.material.transparent = false; }
+  m.frustumCulled = false; m.renderOrder = 5;
+  m.set = (pts, alpha = 1, w = 2) => {   // a line fades by thinning: cobalt is never mixed half-way into the tone curve
+    const P = g.attributes.position.array, A = g.attributes.aPrev.array, N = g.attributes.aNext.array, k = Math.max(2, Math.min(n, pts.length));
+    for (let i = 0; i < n; i++) {
+      const q = pts[Math.min(i, k - 1)], pr = pts[Math.max(0, Math.min(i, k - 1) - 1)], nx = pts[Math.min(k - 1, i + 1)];
+      for (const s of [0, 1]) { P.set(q, 6 * i + 3 * s); A.set(pr, 6 * i + 3 * s); N.set(nx, 6 * i + 3 * s); }
+    }
+    g.attributes.position.needsUpdate = g.attributes.aPrev.needsUpdate = g.attributes.aNext.needsUpdate = true;
+    g.setDrawRange(0, 6 * (k - 1)); m.material.uniforms.uA.value = 1; m.material.uniforms.uW.value = w * clamp(alpha, 0, 1); m.visible = alpha > 0.05 && pts.length > 1;
+  };
+  m.visible = false; scene.add(m); return m;
+}
+const routeLine = ribbon(260), threadLine = ribbon(2), levelLine = ribbon(2), ringLine = ribbon(161), abLine = ribbon(120);
+for (const l of [threadLine, levelLine]) { l.material.depthTest = false; l.renderOrder = 7; }   // they stand in the air: the triangle's points always show
+const corridorLines = D.work.corridor.map(c => ribbon(c.length + 1, new THREE.Color(0.012, 0.010, 0.008), false));
+
+// the visitor's grain: a small self-lit cobalt bead
+const grainGeo = new THREE.BufferGeometry(); grainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+const grainMat = new THREE.ShaderMaterial({ uniforms: { uScale: { value: 1 }, uCol: { value: COBALT } },
+  vertexShader: `uniform float uScale; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); mv.xyz *= 0.995; gl_Position = projectionMatrix * mv; gl_PointSize = max(7.5, uScale * 0.025 / -mv.z); }`,
+  fragmentShader: `uniform vec3 uCol; void main(){ vec2 q = gl_PointCoord * 2. - 1.; float r2 = dot(q, q); if (r2 > 1.) discard;
+    vec3 n = vec3(q.x, -q.y, sqrt(1. - r2)); float l = 0.62 + 0.38 * n.z, s = pow(max(dot(n, normalize(vec3(-0.35, 0.45, 0.82))), 0.), 22.);
+    gl_FragColor = vec4(uCol * l + vec3(0.55, 0.7, 1.) * s * 0.45, 1.); }` });
+const grain = new THREE.Points(grainGeo, grainMat); grain.frustumCulled = false; grain.renderOrder = 6; scene.add(grain);
+
+// ================= the pour: the grains near the home, each to the hollow its home's land falls to, in a heap at 34 degrees =================
+const NB = D.beads.n, bHome = new Float32Array(2 * NB), bTgt = new Float32Array(3 * NB), bC = new Float32Array(2 * NB), bDel = new Float32Array(NB), heaps = [];
+{ const byPlace = new Map(); for (let q = 0; q < NB; q++) { const j = D.beads.place[q]; if (!byPlace.has(j)) byPlace.set(j, []); byPlace.get(j).push(q); bHome.set([D.beads.x[q], D.beads.y[q]], 2 * q); }
+  let rs = 20261220; const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const VB = (Math.PI / 6) * 0.025 ** 3 / 0.6;                      // km³ a bead takes in a heap: 25 m beads at 60% packing
+  for (const [j, qs] of byPlace) {
+    const rm = Math.cbrt(qs.length * VB * 3 / (2 * Math.PI * V)); heaps.push(PL.x[j], PL.y[j], rm);   // the heap meets the hollow's wall at rm; its point stands 2 V rm above the floor
+    qs.sort((a, b) => Math.hypot(D.beads.x[a] - PL.x[j], D.beads.y[a] - PL.y[j]) - Math.hypot(D.beads.x[b] - PL.x[j], D.beads.y[b] - PL.y[j]));
+    qs.forEach((q, k) => {   // the k-th to arrive lands on the heap's face as it stands then (radius R), and the ones after it bury it
+      const R = rm * Math.cbrt((k + 0.5) / qs.length), r = R * Math.sqrt(rnd()), a = 6.2832 * rnd();
+      bTgt.set([PL.x[j] + r * Math.cos(a), PL.y[j] + r * Math.sin(a), V * (2 * R - r)], 3 * q); bC.set([PL.x[j], PL.y[j]], 2 * q);
+      bDel[q] = 0.72 * k / qs.length + 0.1 * rnd(); });
+  } }
+const heapF = pour => clamp((pour * 1.75 - 0.95) / 0.72, 0, 1);   // the share of grains landed, for the bead clock below (aDel = 0.72 k/n + 0.1 rnd)
+const beadGeo = new THREE.BufferGeometry();
+beadGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * NB), 3));
+beadGeo.setAttribute('aHome', new THREE.BufferAttribute(bHome, 2)); beadGeo.setAttribute('aTgt', new THREE.BufferAttribute(bTgt, 3));
+beadGeo.setAttribute('aC', new THREE.BufferAttribute(bC, 2)); beadGeo.setAttribute('aDel', new THREE.BufferAttribute(bDel, 1));
+const beadMat = new THREE.ShaderMaterial({ uniforms: { ...U, uPour: { value: 0 }, uScale: { value: 1 }, uBack: { value: 0 }, uSunV: { value: new THREE.Vector3() } },
+  vertexShader: LAND + LIGHT + /* glsl */`
+    attribute vec2 aHome, aC; attribute vec3 aTgt; attribute float aDel; uniform float uPour, uScale, uBack;
+    varying float vVis, vOn; varying vec3 vP;
+    void main(){
+      float s = clamp((uPour * 1.75 - aDel) / 0.9, 0., 1.); vOn = s < 1. ? s : 0.; s = s * s * (3. - 2. * s);   // a landed grain is the heap's
+      vec2 p = mix(aHome, aTgt.xy, s);
+      float zl = uV * landP(p) + 0.0125, zf = uV * landP(aC) + aTgt.z + 0.0125;
+      float z = mix(zl, max(zl, zf), smoothstep(0.5, 1., s));
+      vVis = sunVis(p, z + 0.004);
+      float dd = length(p - uEye.xy); vP = vec3(p, z - dd * dd / 12742.);
+      vec4 mv = viewMatrix * vec4(vP, 1.); gl_Position = projectionMatrix * mv;
+      float sz = smoothstep(0.03, 0.3, s);   // grains grow as they leave home; let go, the heap shrinks back into the land and no grain is drawn going home
+      gl_PointSize = clamp(uScale * 0.025 / -mv.z, 1., 16.) * sz; if (gl_PointSize < 0.8 || uBack > 0.5) vOn = 0.;
+      if (-mv.z < 0.7) vOn = 0.;                                                // none close to the eye: opaque points cannot fade
+    }`,
+  fragmentShader: LAND + LIGHT + /* glsl */`
+    uniform vec3 uSunV; varying float vVis, vOn; varying vec3 vP;
+    void main(){ vec2 q = gl_PointCoord * 2. - 1.; float r2 = dot(q, q); if (r2 > 1. || vOn < 0.002) discard;
+      vec3 alb = vec3(0.66, 0.50, 0.33);   // a grain is the sand moving: its albedo and its light (faced up and a little to the sun: about a sunlit face, never brighter), no glint
+      vec3 col = alb * uSunCol * max(dot(normalize(vec3(0.5 * normalize(uSunDir.xy + 1e-6), 1.)), uSunDir), 0.) * vVis + mix(alb, vec3(dot(alb, vec3(0.333))), 0.6) * uSkyAmb * uAmb;
+      gl_FragColor = vec4(air(col, vP), 0.); }` });
+const beads = new THREE.Points(beadGeo, beadMat); beads.frustumCulled = false; beads.renderOrder = 2; beads.visible = false; scene.add(beads);
+// the heaps: each place's landed grains as one cone at the angle of repose with a point, standing on its hollow's floor (shape drawn; volume the grains')
+const heapMesh = (() => {
+  const NS = 48, pos = [], ang = [], cen = [];
+  for (let h = 0; h < heaps.length; h += 3) for (let i = 0; i < NS; i++) {
+    const a0 = 2 * Math.PI * i / NS, a1 = 2 * Math.PI * (i + 1) / NS;
+    for (const [k, a] of [[0, (a0 + a1) / 2], [1, a0], [1, a1]]) { pos.push(k, 0, 0); ang.push(a); cen.push(heaps[h], heaps[h + 1], heaps[h + 2]); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aAng', new THREE.Float32BufferAttribute(ang, 1)); g.setAttribute('aC', new THREE.Float32BufferAttribute(cen, 3));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { ...U, uF: { value: 0 } }, side: THREE.DoubleSide,
+    vertexShader: LAND + LIGHT + /* glsl */`attribute float aAng; attribute vec3 aC; uniform float uF; varying vec3 vW, vN; varying vec2 vC; varying float vK, vUp;
+      void main(){ float R = aC.z * pow(uF, 1. / 3.), r = R * position.x; vec2 xy = aC.xy + r * vec2(cos(aAng), sin(aAng));
+        vW = vec3(xy, uV * landP(aC.xy) + uV * (2. * R - r) + 0.002); vN = vec3(uV * cos(aAng), uV * sin(aAng), 1.);
+        vC = aC.xy; vK = position.x; vUp = uV * (2. * R - r) / max(2. * uV * aC.z, 1e-3);
+        float dd = length(xy - uEye.xy); gl_Position = projectionMatrix * viewMatrix * vec4(vW.xy, vW.z - dd * dd / 12742., 1.); }`,
+    fragmentShader: LAND + LIGHT + /* glsl */`varying vec3 vW, vN; varying vec2 vC; varying float vK, vUp;
+      void main(){ vec3 n = normalize(vN); vec2 dv = vW.xy - vC;
+        float st = fract(sin(floor(atan(dv.y, dv.x) * 95.) * 12.9898) * 43758.5453) - 0.5;          // grainflow down its faces: it stands at the angle of repose
+        vec3 alb = vec3(0.66, 0.50, 0.33) * (1. + 0.2 * st); float ndl = max(dot(n, uSunDir), 0.), vis = ndl > 0. ? sunVis(vW.xy, vW.z + 0.004) : 0.;
+        float sky = (1. + 0.16 * vUp) * (0.82 + 0.18 * smoothstep(1., 0.8, vK)) * (1. + 0.35 * dot(normalize(n.xy), uSunH));   // its point sees more sky than the floor; a crease at the wall; the sky is brighter toward the sun
+        vec3 col = alb * uSunCol * ndl * vis + mix(alb, vec3(dot(alb, vec3(0.333))), 0.6) * uSkyAmb * uAmb * (0.55 + 0.45 * n.z) * sky;   // the sand's own light
+        float dd = length(vW.xy - uEye.xy); gl_FragColor = vec4(air(col, vec3(vW.xy, vW.z - dd * dd / 12742.)), 0.); }` }));
+  m.frustumCulled = false; m.visible = false; m.renderOrder = 1; scene.add(m); return m;
+})();
+
+// ================= one work: Kennedy Boulevard, its footprints as low plinths of stone, its corridor as a cut line =================
+const plinths = (() => {
+  const pos = [], cen = [], nor = [], holes = new Set(D.work.holes);
+  D.work.rings.forEach((r, k) => {
+    if (holes.has(k) || r.length < 6) return;
+    const pts = []; let cx = 0, cy = 0; for (let i = 0; i < r.length; i += 2) { pts.push(new THREE.Vector2(r[i], r[i + 1])); cx += r[i]; cy += r[i + 1]; }
+    if (pts.length > 2 && pts[0].distanceTo(pts[pts.length - 1]) < 1e-6) pts.pop();
+    if (pts.length < 3) return; cx /= pts.length; cy /= pts.length;
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts, [])) for (const i of [a, b, c]) { pos.push(pts[i].x, pts[i].y, 1); cen.push(cx, cy); nor.push(0, 0, 1); }
+    const cw = THREE.ShapeUtils.isClockWise(pts);
+    for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length], ex = q.x - p.x, ey = q.y - p.y, L = Math.hypot(ex, ey) || 1, nx = (cw ? -ey : ey) / L, ny = (cw ? ex : -ex) / L;
+      for (const [x, y, z] of [[p.x, p.y, 0], [q.x, q.y, 0], [q.x, q.y, 1], [p.x, p.y, 0], [q.x, q.y, 1], [p.x, p.y, 1]]) { pos.push(x, y, z); cen.push(cx, cy); nor.push(nx, ny, 0); } }
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(cen, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+    vertexShader: LAND + LIGHT + `attribute vec2 aC; uniform float uFlat; varying vec3 vN, vP; varying float vVis;
+      void main(){ float zb = uV * landP(aC), dd = length(position.xy - uEye.xy); vVis = mix(sunVis(aC, zb + 0.02), 1., uFlat);
+        vP = vec3(position.xy, zb + (position.z > 0.5 ? 0.016 : -0.012) - dd * dd / 12742.); vN = normal; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.); }`,
+    fragmentShader: LAND + LIGHT + `varying vec3 vN, vP; varying float vVis;
+      void main(){ vec3 n = normalize(vN); vec3 alb = vec3(0.30, 0.25, 0.20);
+        vec3 col = alb * uSunCol * max(dot(n, uSunDir), 0.) * (n.z > 0.5 ? vVis : max(vVis, 0.6)) + alb * uSkyAmb * uAmb * (0.55 + 0.45 * n.z);
+        gl_FragColor = vec4(air(col, vP), 0.); }` }));
+  m.frustumCulled = false; m.visible = false; m.renderOrder = 1; scene.add(m);
+  // each plinth's shadow on the sand: its top, laid on the land and shifted away from the sun, multiplied in
+  const top = []; for (let i = 0; i < pos.length; i += 3) if (pos[i + 2] === 1) top.push(i / 3);
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(top.flatMap(k => [pos[3 * k], pos[3 * k + 1], 0]), 3));
+  sg.setAttribute('aC', new THREE.Float32BufferAttribute(top.flatMap(k => [cen[2 * k], cen[2 * k + 1]]), 2));
+  const sh = new THREE.Mesh(sg, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    vertexShader: LAND + LIGHT + `attribute vec2 aC; void main(){ vec2 p = position.xy - uSunH * 0.016 / max(uTanA, 0.05); float dd = length(p - uEye.xy);
+      gl_Position = projectionMatrix * viewMatrix * vec4(p, uV * landP(aC) + 0.002 - dd * dd / 12742., 1.); }`,
+    fragmentShader: `void main(){ gl_FragColor = vec4(vec3(0.5), 1.); }` }));
+  sh.frustumCulled = false; sh.renderOrder = 3; m.add(sh);
+  return m;
+})();
+
+// ================= output: HDR, then one tone curve (cobalt passes through untouched) =================
+let hdr = null;
+const postMat = new THREE.ShaderMaterial({ uniforms: { tHDR: { value: null }, uExp: { value: num('exp', 0.5) }, uT: { value: 0 } }, vertexShader: fsVS, depthTest: false, depthWrite: false,
+  fragmentShader: /* glsl */`uniform sampler2D tHDR; uniform float uExp, uT; varying vec2 vUv;
+    vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    const vec3 COB = vec3(0.0467, 0.2582, 1.0);                                   // cobalt #3D8BFF, linear
+    void main(){
+      vec4 s = texture(tHDR, vUv); float a = clamp(s.a, 0., 1.);
+      vec3 x = max(a < 0.995 ? (s.rgb - a * COB) / (1. - a) : vec3(0.), 0.) * uExp;   // the land under a line that covers part of the pixel
+      float m = max(max(x.r, x.g), max(x.b, 1e-5)), mt = aces(vec3(m)).r;
+      vec3 c = x * (mt / m);
+      c = mix(c, vec3(mt), smoothstep(0.75, 1.0, mt) * 0.15);                     // only the brightest sand turns pale
+      vec2 q = vUv - 0.5; c *= (1. - 0.45 * dot(q, q)) * (1. - 0.42 * smoothstep(0.2, 0., vUv.y)) * (1. - 0.3 * smoothstep(0.9, 0.98, vUv.y) * smoothstep(0.62, 0.4, vUv.x));   // darker under the words
+      c = pow(c, vec3(1. / 2.2));
+      c = mix(c, pow(max(a > 0.995 ? s.rgb : COB, 0.), vec3(1. / 2.2)), a);       // cobalt, as it is: what the visitor caused never goes through the tone curve
+      gl_FragColor = vec4(c + (h(gl_FragCoord.xy + fract(uT) * 91.) - 0.5) / 255., 1.);
+    }` });
+const postScene = pass(postMat);
+const size = new THREE.Vector2();
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false); renderer.getDrawingBufferSize(size);
+  hdr?.dispose(); hdr = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  postMat.uniforms.tHDR.value = hdr.texture; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  for (const l of [routeLine, threadLine, levelLine, ringLine, abLine, ...corridorLines]) l.material.uniforms.uRes.value.set(size.x / 2, size.y / 2);
+}
+addEventListener('resize', resize); resize();
+
+// ================= light: one sun on today's real path over Orlando =================
+const now = new Date(), doy = (Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - Date.UTC(now.getUTCFullYear(), 0, 1)) / 864e5;
+const DEC = -23.44 * Math.cos(2 * Math.PI / 365 * (doy + 10)) * D2R, LAT = 28.541 * D2R;
+function sunAz(alt, evening = false) {   // the azimuth today's sun has when it stands this high (morning, or evening)
+  const a = alt * D2R, cosH = (Math.sin(a) - Math.sin(LAT) * Math.sin(DEC)) / (Math.cos(LAT) * Math.cos(DEC)), H = (evening ? 1 : -1) * Math.acos(clamp(cosH, -1, 1));
+  return (Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(LAT) - Math.tan(DEC) * Math.cos(LAT)) / D2R + 540) % 360;
+}
+const lerpKeys = (keys, a) => { let i = 0; while (i < keys.length - 2 && a > keys[i + 1][0]) i++;
+  const [a0, v0] = keys[i], [a1, v1] = keys[i + 1], u = clamp((a - a0) / (a1 - a0), 0, 1); return v0.map((x, k) => x + (v1[k] - x) * u); };
+const SKYK = { // altitude deg -> zenith, horizon, glow toward the sun, the pink belt, the sky's light on shadowed sand
+  // from 14 degrees the sky is keyed against the shorter exposure a higher sun gets, so it reads as a clean morning blue, not navy (review fix 15)
+  zen:  [[-1, [.002, .006, .026]], [2, [.005, .016, .068]], [6, [.011, .036, .135]], [14, [.072, .204, .624]], [20, [.122, .34, 1.02]], [30, [.16, .46, 1.32]]],
+  hor:  [[-1, [.018, .022, .042]], [2, [.04, .05, .085]], [6, [.075, .09, .14]], [14, [.32, .4, .56]], [20, [.52, .65, .936]], [30, [.75, .9, 1.26]]],
+  glow: [[-1, [.36, .11, .03]], [2, [.8, .3, .08]], [6, [.9, .45, .16]], [14, [1.5, 1.1, .66]], [20, [1.43, 1.17, .88]], [30, [1.2, 1.08, .9]]],
+  belt: [[-1, [.06, .03, .045]], [2, [.1, .055, .075]], [6, [.07, .05, .065]], [14, [0, 0, 0]], [30, [0, 0, 0]]],
+  amb:  [[-1, [.005, .011, .044]], [2, [.008, .024, .1]], [6, [.014, .045, .18]], [14, [.024, .07, .26]], [20, [.024, .074, .3]], [30, [.028, .082, .32]]],
+};
+let sunAlt = 0, sunAzNow = 0;
+function setSun(alt, az = sunAz(alt)) {
+  sunAlt = alt; sunAzNow = az; const a = alt * D2R, A = az * D2R;
+  U.uSunDir.value.set(Math.cos(a) * Math.sin(A), Math.cos(a) * Math.cos(A), Math.sin(a));
+  U.uSunH.value.set(Math.sin(A), Math.cos(A)); U.uTanA.value = Math.tan(a);
+  const m = 1 / (Math.max(Math.sin(a), -0.02) + 0.50572 * Math.pow(Math.max(alt, -1) + 6.07995, -1.6364));   // Kasten-Young air mass
+  const T = [0.05, 0.095, 0.19].map(t => Math.exp(-Math.max(m, 0) * t)), mx = Math.max(...T);
+  const I = 7.5 * clamp((alt + 0.5) / 5.5, 0, 1);
+  U.uSunCol.value.setRGB(...T.map(t => I * t / mx));
+  const g = k => lerpKeys(SKYK[k], alt);
+  U.uZen.value.setRGB(...g('zen')); U.uHor.value.setRGB(...g('hor')); U.uGlow.value.setRGB(...g('glow')); U.uBelt.value.setRGB(...g('belt'));
+  U.uBeltAmt.value = clamp((8 - alt) / 6, 0, 1); U.uSkyAmb.value.setRGB(...g('amb'));
+}
+
+// ================= cameras =================
+const HOME = [D.home.x, D.home.y], C91 = [PL.x[D.trips.dawn.job], PL.y[D.trips.dawn.job]], CH = [PL.x[D.hollow.place], PL.y[D.hollow.place]];
+const JOB = [PL.x[D.trips.warm.job], PL.y[D.trips.warm.job]];
+const GEND = (() => { const rm = Math.cbrt(D.hollow.beadsInIt * (Math.PI / 6) * 0.025 ** 3 / 0.6 * 3 / (2 * Math.PI * V)), k = 1.1 * rm / Math.hypot(HOME[0] - CH[0], HOME[1] - CH[1]);
+  return [CH[0] + (HOME[0] - CH[0]) * k, CH[1] + (HOME[1] - CH[1]) * k]; })();   // the grain comes to rest at the foot of its hollow's heap, on the wall
+const angDiff = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+function ground(x, y, h, s) { const r = clamp(0.12 * h, 0.05, 2.5); let m = -Infinity; for (const [a, b] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) m = Math.max(m, landZ(x + a, y + b, s)); return m; }
+// a rest: eye x, y and height above the land below it; the point looked at, x, y and height above its land; the lens
+const at3 = (r, s = S) => ({ eye: new THREE.Vector3(r.ex, r.ey, r.abs ? r.eh : ground(r.ex, r.ey, r.eh, s) + r.eh), at: new THREE.Vector3(r.ax, r.ay, r.abs ? r.ah : landZ(r.ax, r.ay, s) + r.ah), fov: r.fov });
+const LOWB = num('lowb', 57) * D2R;   // LOW looks this way; the dawn sun then stands about 62 degrees to the right, and no crest between two equal cones runs at the eye (it read as a seam)
+const LOW = { ex: C91[0] - num('lowd', 4.6) * Math.sin(LOWB), ey: C91[1] - num('lowd', 4.6) * Math.cos(LOWB), eh: V * L0 + num('loweh', 1.1),
+  ax: C91[0], ay: C91[1], ah: V * L0 - num('lowdip', 0.35), fov: 55, abs: true };
+const HB = Math.atan2(LOW.ex - HOME[0], LOW.ey - HOME[1]);           // the pull-out: on the ray from the grain through the LOW eye
+const HF = num('highf', 0.72);   // HIGH looks at the ground this far toward the grain, so the grain sits above centre and the hazy horizon near the top
+const HIGH = { ex: HOME[0] + 50 * Math.sin(HB), ey: HOME[1] + 50 * Math.cos(HB), eh: 14, ax: HOME[0] + 50 * (1 - HF) * Math.sin(HB), ay: HOME[1] + 50 * (1 - HF) * Math.cos(HB), ah: 0, fov: 50 };
+const HELD = { w: [0, 0, 0, 0, 1], mv: 0, hm: 0, dawn: 0, dawnT: 99 };
+const CHAMBER = (() => {   // CONCEPT 3: from the held hollow's centre march along b until the land stops rising; b is 90 degrees from the home, on the sun's side
+  const hb = Math.atan2(HOME[0] - CH[0], HOME[1] - CH[1]) / D2R, saz = sunAz(16);
+  const b = [hb + 90, hb - 90].sort((p, q) => angDiff(p, saz) - angDiff(q, saz))[0] * D2R;
+  let R = 0.05, prev = cone(CH[0], CH[1], false)[0];
+  for (; R < 15; R += 0.05) { const h = cone(CH[0] + R * Math.sin(b), CH[1] + R * Math.cos(b), false)[0]; if (h < prev - 1e-6) break; prev = h; }
+  R -= 0.05;
+  const k = num('chd', 1.3); return { ex: CH[0] + k * R * Math.sin(b), ey: CH[1] + k * R * Math.cos(b), eh: num('che', 0.4) * R, ax: (2 * CH[0] + HOME[0]) / 3, ay: (2 * CH[1] + HOME[1]) / 3, ah: num('chah', 0.12) * R, fov: num('chfov', 52), R, b };
+})();
+const MID = { ex: CH[0] + num('midr', 5.5) * CHAMBER.R * Math.sin(CHAMBER.b - 0.5), ey: CH[1] + num('midr', 5.5) * CHAMBER.R * Math.cos(CHAMBER.b - 0.5), eh: num('midh', 4.2) * CHAMBER.R,
+  ax: CH[0], ay: CH[1], ah: 0, fov: 54 };
+const WARM = { w: [1, 0, 0, 0, 0], mv: 0, hm: 0, dawn: 0, dawnT: 99 };   // the real morning
+// the real morning where its land is fine (review fix 14): from beyond the 47 m tile, looking over it at the city's floor between the valley's walls
+const MORN = { ex: HOME[0] + num('mnd', 46) * Math.sin(num('mnb', 32) * D2R), ey: HOME[1] + num('mnd', 46) * Math.cos(num('mnb', 32) * D2R), eh: num('mnh', 19),
+  ax: num('mnax', 0), ay: num('mnay', -4), ah: num('mnah', 13), fov: 50 };
+// CONCEPT 3's TRIP rest: side-on to home and job on the sun's side, D = max(0.75 L, 1.6 T) from their midpoint M, the eye level with the middle of home and tip
+const TRIP = (() => {
+  const L = Math.hypot(JOB[0] - HOME[0], JOB[1] - HOME[1]), T = D.trips.warm.km * V, M = [(HOME[0] + JOB[0]) / 2, (HOME[1] + JOB[1]) / 2], Dd = Math.max(0.75 * L, 1.6 * T);
+  const px = -(JOB[1] - HOME[1]) / L, py = (JOB[0] - HOME[0]) / L, saz = sunAz(20) * D2R, s = px * Math.sin(saz) + py * Math.cos(saz) >= 0 ? 1 : -1;
+  const z = (landZ(HOME[0], HOME[1], WARM) + landZ(JOB[0], JOB[1], WARM) + T) / 2;
+  return { ex: M[0] + s * Dd * px, ey: M[1] + s * Dd * py, eh: z, ax: M[0], ay: M[1], ah: z - num('tripdip', 0.45), fov: num('tripfov', 52), abs: true };   // aimed a little low, lens a little wide: the home's level clears the words
+})();
+// an absolute rest as heights above the land of the moment, for paths that keep the eye's height over moving land
+function relOf(r, s = S) { if (!r.abs) return r; let h = r.eh - ground(r.ex, r.ey, 10, s); h = r.eh - ground(r.ex, r.ey, h, s);
+  return { ...r, eh: Math.max(0.05, h), ah: r.ah - landZ(r.ax, r.ay, s), abs: false }; }
+const QXY = D.move.QXY, DOWN = D.move.A;
+// the crater from high, framed as F13 (DF2's X-high), with the horizon in frame and downtown up on the crater's far wall (review fix 16)
+const MHELD = { w: [1, 0, 0, 0, 0], mv: 1, hm: 1, dawn: 0, dawnT: 99 };   // the held land after the move: the eye stays put while the land rises under it
+const CRATER = (() => { const r = { ex: num('crx', -42.2), ey: num('cry', -56.9), ax: num('crax', QXY[0]), ay: num('cray', QXY[1]), fov: 50, abs: true };
+  r.eh = ground(r.ex, r.ey, 14, MHELD) + num('crh', 14); r.ah = landZ(r.ax, r.ay, MHELD) + num('crah', 20); return r; })();
+const WC = D.work.centre, WD = D.work.diagonalKm;
+const WORK = { ex: WC[0] + 0.15 * WD * Math.sin(185 * D2R) + num('wkx', 1.0), ey: WC[1] + 0.15 * WD * Math.cos(185 * D2R), eh: num('wkh', 0.62) * WD,
+  ax: WC[0] + num('wkx', 1.0), ay: WC[1], ah: 0, fov: 50 };   // CONCEPT 3's WORK rest, nearer, and shifted so the work sits left of its sheet
+// moves between rests: eased, heights in log, no roll
+function mixRest(a, b, u, s = S) {
+  const A = at3(a, s), Bv = at3(b, s), ga = A.eye.z - ground(a.ex, a.ey, 1, s), gb = Bv.eye.z - ground(b.ex, b.ey, 1, s);
+  const ex = lerp(a.ex, b.ex, u), ey = lerp(a.ey, b.ey, u), h = Math.exp(lerp(Math.log(Math.max(ga, 0.05)), Math.log(Math.max(gb, 0.05)), u));
+  return { eye: new THREE.Vector3(ex, ey, ground(ex, ey, h, s) + h), at: A.at.clone().lerp(Bv.at, u), fov: lerp(a.fov, b.fov, u) };
+}
+// the fall into the visitor's own hollow: one continuous path, Catmull-Rom from TRIP through MID to CHAMBER, heights in log (look 3's crossing)
+const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+function crossing(s) {
+  const T0 = relOf(TRIP), P = [T0, T0, MID, CHAMBER, CHAMBER].map(r => [r.ex, r.ey, r.eh, r.ax, r.ay, r.ah, r.fov]), seg = s < 0.5 ? 0 : 1, t = s < 0.5 ? 2 * s : 2 * s - 1;
+  const v = P[0].map((_, k) => k === 2 ? Math.exp(cr(...P.slice(seg, seg + 4).map(q => Math.log(q[k])), t)) : cr(...P.slice(seg, seg + 4).map(q => q[k]), t));
+  return { eye: new THREE.Vector3(v[0], v[1], ground(v[0], v[1], v[2]) + v[2]), at: new THREE.Vector3(v[3], v[4], landZ(v[3], v[4]) + v[5]), fov: v[6] };
+}
+function place(c) {
+  const g = landZ(c.eye.x, c.eye.y); if (c.eye.z < g + 0.06) c.eye.z = g + 0.06;
+  camera.position.copy(c.eye); camera.lookAt(c.at); camera.fov = c.fov;
+  camera.near = clamp((c.eye.z - g) * 0.2, 0.004, 1.5); camera.far = 1600; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  U.uEye.value.copy(c.eye); U.uCenter.value.set(c.eye.x, c.eye.y);
+  U.uDip.value = Math.sqrt(2 * Math.max(c.eye.z - V * (S.dawn * L0 + (1 - S.dawn) * ALIGN), 0) / 6371);   // how far below the level the land's horizon lies
+  // the land's fan (fanGrid): the frustum's azimuths, or all of them when the ground below the eye may be in view; from 0.3 of the nearest land in view
+  const ty = Math.tan(c.fov * D2R / 2), tx = ty * camera.aspect, q = camera.quaternion, fw = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+  const nad = new THREE.Vector3(0, 0, -1).applyQuaternion(q.clone().invert()), full = nad.z < 0 && Math.abs(nad.x / nad.z) < tx * 1.15 && Math.abs(nad.y / nad.z) < ty * 1.15;
+  let span = 0; for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const d = new THREE.Vector3(sx * tx, sy * ty, -1).applyQuaternion(q); span = Math.max(span, Math.abs(Math.atan2(fw.x * d.y - fw.y * d.x, fw.x * d.x + fw.y * d.y))); }
+  const bot = new THREE.Vector3(0, -ty, -1).applyQuaternion(q).normalize(), hg = c.eye.z - ground(c.eye.x, c.eye.y, c.eye.z - g);
+  const r0 = full || bot.z > -0.02 ? 0.004 : clamp(0.3 * hg * Math.sqrt(1 - bot.z * bot.z) / -bot.z, 0.004, 30);
+  U.uFan.value.set(Math.atan2(fw.y, fw.x), full ? Math.PI : Math.min(Math.PI, span + 0.06), r0, Math.log(640 / r0));
+  U.uPx.value = 2 * Math.tan(c.fov * D2R / 2) / size.y;
+  const sc = size.y / (2 * Math.tan(c.fov * D2R / 2)); grainMat.uniforms.uScale.value = beadMat.uniforms.uScale.value = sc;
+}
+
+// ================= the lines =================
+function resample(route, n) {
+  const seg = [0]; for (let i = 1; i < route.length; i++) seg.push(seg[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
+  const L = seg[seg.length - 1], out = []; let k = 0;
+  for (let i = 0; i < n; i++) { const s = L * i / (n - 1); while (k < route.length - 2 && seg[k + 1] < s) k++; const t = (s - seg[k]) / Math.max(1e-9, seg[k + 1] - seg[k]);
+    out.push([lerp(route[k][0], route[k + 1][0], t), lerp(route[k][1], route[k + 1][1], t)]); }
+  return out;
+}
+const withHome = r => (Math.hypot(r[0][0] - HOME[0], r[0][1] - HOME[1]) > 1e-4 ? [HOME, ...r] : r);
+const ROUTE_DAWN = resample(withHome(D.routes[D.trips.dawn.job].route), 160), ROUTE_WARM = resample(withHome(D.routes[D.trips.warm.job].route), 260);
+const ROUTE_HELD = resample([HOME, CH], 80);
+const lift = (x, y, z) => z + 0.004 + 0.0012 * Math.hypot(x - camera.position.x, y - camera.position.y);
+const drape = (pts, frac) => { const k = Math.max(2, Math.round(clamp(frac, 0, 1) * (pts.length - 1)) + 1); return pts.slice(0, k).map(([x, y]) => [x, y, lift(x, y, landZ(x, y))]); };
+const curveZ = (x, y, z) => z - ((x - camera.position.x) ** 2 + (y - camera.position.y) ** 2) / 12742;
+const curved = pts => pts.map(([x, y, z]) => [x, y, curveZ(x, y, z)]);
+const RING = Array.from({ length: 161 }, (_, i) => [DOWN[0] + 10 * Math.cos(i / 160 * 2 * Math.PI), DOWN[1] + 10 * Math.sin(i / 160 * 2 * Math.PI)]);
+const AB = resample([DOWN, D.move.B], 120);
+
+// ================= words =================
+const rises = D.trips.warm.jobH - D.trips.warm.homeH;
+const W = {
+  L1: 'This land is a price: what a trip to work costs from each point.',
+  L2: 'It is never steeper than dry sand can stand: a kilometre’s walk can’t put a job more than a kilometre farther.',
+  L3: `Your trip, stood on end: ${fmt(D.trips.warm.km)}&nbsp;km. From your home to your job the land ${rises >= 0 ? 'rises' : 'falls'} ${fmt(Math.abs(rises))}&nbsp;km.`,
+  hold: 'Hold anywhere: the morning if only distance mattered.<small>Hold H, or Space on the world.</small>',
+  auto: 'Holding it for you.',
+  L4: 'What came back is everything that matters besides distance.',
+  L5: 'I can’t see those things, so the model counts them as chance.',
+  L6: `Held, your trip ran straight down ${fmt(D.trips.held.km)}&nbsp;km to its place and fell ${fmt(D.trips.held.homeH - D.trips.held.jobH)}&nbsp;km, exactly as far as it went.`,
+  moving: 'Moving jobs for you.',
+  moved: `Moved ${D.move.jobs.toLocaleString('en-US')} jobs ${fmt(D.move.meanKm, 0)}&nbsp;km. The total stays the same.`,
+  falls: 'A job nearby makes the trip to work cheaper, so the land falls where the jobs go.',
+  again: 'Hold again.<small>Hold H, or Space on the world.</small>',
+  answer: `Held, the average trip is ${fmt(D.guess.after)}&nbsp;km now. Before your move, ${fmt(D.guess.before)}.`,
+  L11: 'The hole you saw is the work your move made. No choice of jobs can fill it.',
+  L12: 'Monge defined this work in 1781: earth moved, times how far.',
+};
+const lineEl = $('line'); let shown = null, fadeT = 0;
+function say(html) { if (html === shown) return; shown = html; lineEl.classList.remove('on'); clearTimeout(fadeT); fadeT = setTimeout(() => { lineEl.innerHTML = html; if (html) lineEl.classList.add('on'); }, 460); }
+
+// ================= the record: plain.html's own sheet, cloned, nothing retyped =================
+let recReady = null;
+function record() {
+  if (recReady) return recReady;
+  return recReady = fetch('../plain.html').then(r => r.text()).then(t => {
+    const doc = new DOMParser().parseFromString(t, 'text/html'), sec = doc.querySelector('#' + D.work.plainId), el = $('rec');
+    el.replaceChildren(); for (const q of ['.work-head h2', '.work-meta', '.work-text .lede']) { const n = sec?.querySelector(q); if (n) el.append(document.importNode(n, true)); }
+    const a = document.createElement('a'); a.href = '../plain.html#' + D.work.plainId; a.textContent = 'This sheet, plainly'; el.append(a);
+  }).catch(() => {});
+}
+
+// ================= the hand: hold anywhere (pointer held, H toggles, Space while held) =================
+const hold = { on: false, auto: false, by: 0 };
+let press = null, pressT = 0;
+const canHold = () => beat === 3 || beat === 4;
+function setHold(on, auto = false) { if (on && !canHold()) return; if (on === hold.on) return; hold.on = on; hold.auto = on && auto; }
+// a tap or a quick drag on the world is not a hold; it gets the autopilot's hold at once ("Holding it for you."), so no hand leaves it waiting
+const HOLD2 = 12;   // the second hold opens this far into the move's beat, after the land has answered the move
+function tapHold() { if (!canHold() || H.used || hold.on || (beat === 4 && bt < HOLD2)) return; H.autoT = bt; H.used = true; setHold(true, true); }
+canvas.addEventListener('pointerdown', e => { if (!canHold()) return; canvas.setPointerCapture(e.pointerId); pressT = performance.now(); press = setTimeout(() => setHold(true), 200); });
+const letGo = () => { clearTimeout(press); press = null; const tap = pressT > 0 && performance.now() - pressT < 1200; pressT = 0; if (!hold.auto) setHold(false); if (tap) tapHold(); };
+canvas.addEventListener('pointerup', letGo); canvas.addEventListener('pointercancel', letGo); addEventListener('blur', letGo);
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.code === 'KeyH' || e.key === 'h' || e.key === 'H') setHold(!hold.on);
+  else if (e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); setHold(true); }
+  else if (e.code === 'ArrowRight' || e.code === 'PageDown') go(beat + 1);
+  else if (e.code === 'ArrowLeft' || e.code === 'PageUp') go(beat - 1);
+});
+addEventListener('keyup', e => { if (e.code === 'Space' && !hold.auto) setHold(false); });
+
+// ================= the beats =================
+const rungW = r => [0, 1, 2, 3, 4].map(k => Math.max(0, 1 - Math.abs(r - k)));
+const BEATS = [
+  { name: 'First light', cap: 'The ground opens under your grain first, then outward, in the order the computation runs.' },
+  { name: 'One of 512', cap: 'The eye rises above your grain: its hollow is one of 512, one for each place.' },
+  { name: 'The real morning', cap: 'The hollows round, merge and sink into one valley around the city, and your trip stands on end against it.' },
+  { name: 'The hold', cap: 'Held, the land breaks into hollows, and your trip runs straight down a wall, falling exactly as far as it goes.' },
+  { name: 'The move', cap: 'Moving jobs digs a hole the whole morning falls into, and no choice can fill it.' },
+  { name: 'Where the work opens', cap: 'The works lie cut and filled into the sand where they happened, and each opens its own sheet.' },
+];
+let beat = 0, bt = 0;
+const H0 = { hp: 0, hv: 0, fall: 0, reached: false, pour: 0, slide: 0, lvl: 0, stand: 0, met: 0, rel: -1, used: false, autoT: -1, heldFor: 0 }, H = { ...H0 };
+function go(i) {
+  i = clamp(i, 0, BEATS.length - 1); beat = i; bt = 0; hold.on = hold.auto = false;
+  Object.assign(H, H0);
+  if (i === 4) { H.fall = 1; H.reached = true; }
+  $('bn').textContent = `${i + 1} of ${BEATS.length}: ${BEATS[i].name}`; $('bs').textContent = BEATS[i].cap;
+  $('back').disabled = i === 0; $('next').disabled = i === BEATS.length - 1;
+  $('rec').classList.remove('on'); say(''); if (i === 5) record();
+}
+$('back').onclick = e => { go(beat - 1); if (e.detail) e.currentTarget.blur(); };   // a mouse click leaves the keys (Space) to the world
+$('next').onclick = e => { go(beat + 1); if (e.detail) e.currentTarget.blur(); };
+const OUT = { cam: null, sun: 6, route: null, held: null, thread: null, level: null, ring: 0, ab: 0, grain: HOME, pour: 0, words: '', plinths: false };
+// need: seconds the held land must have been seen whole (H.met) before it may slump; until then any hold the hand began is kept for it
+function holdDynamics(dt, autoAt, need) {
+  if (hold.on) H.heldFor += dt; else if (!H.used) H.heldFor = 0;
+  if (H.heldFor > 1.2) H.used = true;                                // a tap is not a hold: it gets the autopilot's hold (tapHold)
+  if (!H.used && !hold.on && bt > autoAt && H.autoT < 0) { H.autoT = bt; setHold(true, true); H.used = true; }
+  if (H.used && !hold.on && H.met < need) { H.autoT = bt; setHold(true, true); }   // let go early: "Holding it for you." until the end has been seen
+  if (hold.auto && H.met >= need) setHold(false);
+  if (!hold.on && H.rel < 0 && H.used) H.rel = bt;
+  if (hold.on) H.rel = -1;
+  const tg = hold.on ? 1 : 0, w = tg > H.hp ? 1.7 : 2.4, acc = w * w * (tg - H.hp) - 2 * w * H.hv;   // a heavy spring: the land lags the hand, then settles
+  H.hv += acc * dt; H.hp = clamp(H.hp + H.hv * dt, 0, 1); if (H.hp === 0 || H.hp === 1) H.hv *= 0.5;
+}
+function update(t, dt) {
+  const o = OUT; o.held = o.thread = o.level = null; o.ring = o.ab = 0; o.pour = 0; o.plinths = false; o.flat = 0; o.grain = HOME;
+  if (beat === 0) {                                                 // B0: first light
+    S.w = rungW(4); S.mv = S.hm = 0; S.dawnT = t; S.dawn = 1 - sstep(7.6, 8.6, t);
+    o.sun = lerp(num('sun0', 2.5), num('sun1', 6), sstep(0, num('sunr', 1.6), t));   // 6 degrees from 1.6 s: CONCEPT 11's fallback, so the first hollow reads as a hole
+    o.cam = at3(LOW);
+    o.route = { pts: ROUTE_DAWN, frac: clamp((t - 0.6) / 1.0, 0, 1), alpha: 1 };
+    o.words = '';
+    if (t > num('b1end', 9.0)) go(1);
+  } else if (beat === 1) {                                          // B1: the pull-out, until the hollow is one of 512
+    S.w = rungW(4); S.dawn = 0; S.mv = S.hm = 0;
+    o.sun = lerp(6, 12, sstep(0, 6, t));
+    const u = ease(t / 5.2), lowNow = at3(LOW, HELD), dL = Math.hypot(LOW.ex - HOME[0], LOW.ey - HOME[1]), hL = Math.max(0.1, lowNow.eye.z - ground(LOW.ex, LOW.ey, 1));
+    const dist = Math.exp(lerp(Math.log(dL), Math.log(50), u)), h = Math.exp(lerp(Math.log(hL), Math.log(HIGH.eh), u));
+    const ex = HOME[0] + dist * Math.sin(HB), ey = HOME[1] + dist * Math.cos(HB);
+    const hiAt = at3(HIGH).at, at = lowNow.at.clone().lerp(new THREE.Vector3(HOME[0], HOME[1], landZ(HOME[0], HOME[1])), ease(t / 2.6)).lerp(hiAt, ease((t - 2.6) / 2.6));
+    o.cam = { eye: new THREE.Vector3(ex, ey, ground(ex, ey, h) + h), at, fov: lerp(55, 50, u) };
+    o.route = { pts: ROUTE_DAWN, frac: 1, alpha: 1 };
+    if (t > 6.6) go(2);
+  } else if (beat === 2) {                                          // B2 and B3: over the fine land the morning warms; then your trip, stood on end, from the side
+    S.w = rungW(4 - clamp((t - 4) / 0.9, 0, 4)); S.dawn = 0; S.mv = S.hm = 0;
+    o.sun = lerp(12, 20, sstep(4, 8.5, t));
+    o.cam = t < 12.4 ? mixRest(HIGH, MORN, ease(t / 4)) : mixRest(MORN, TRIP, ease((t - 12.4) / 4));
+    o.route = t < 8.2 ? { pts: ROUTE_DAWN, frac: 1, alpha: 1 - sstep(7.6, 8.2, t) } : { pts: ROUTE_WARM, frac: sstep(8.2, 9.4, t), alpha: 1 };
+    if (t > 16.4) o.thread = { at: JOB, km: D.trips.warm.km, grow: sstep(16.4, 17.4, t) };
+    if (t > 17.4) o.level = { from: HOME, to: JOB, a: sstep(17.4, 17.8, t) };
+    o.words = t > 4.4 && t < 8.4 ? W.L1 : t >= 8.6 && t < 12.4 ? W.L2 : t >= 17.9 ? W.L3 : '';
+    if (t > 22) go(3);
+  } else if (beat === 3) {                                          // B4: the first hold, by hand
+    holdDynamics(dt, num('autoat', 5.5), 1.5);
+    S.w = rungW(4 * H.hp); S.dawn = 0; S.mv = S.hm = 0;
+    if (hold.on && H.hp > 0.55) H.fall = Math.min(1, H.fall + dt / 4.8); else if (!hold.on && !H.reached) H.fall = Math.max(0, H.fall - dt / 3);
+    if (H.fall >= 1) H.reached = true;
+    H.pour = clamp(H.pour + (hold.on && H.fall > 0.35 ? dt / 2.8 : -dt / 2.2), 0, 1);
+    H.slide = clamp(H.slide + (hold.on && H.fall > 0.5 ? dt / 2.0 : -dt / 1.2), 0, 1);
+    H.lvl = clamp(H.lvl + (hold.on && H.slide > 0 ? dt / 1.2 : -dt / 0.5), 0, 1);                        // the level is drawn across the hollow while the grain slides
+    H.stand = clamp(H.stand + (hold.on && H.fall >= 1 && H.slide >= 1 && H.pour >= 1 ? dt / 1.4 : -dt / 0.5), 0, 1);   // then, all else still, the trip stands up to it
+    if (H.stand >= 1) H.met += dt;
+    const f = ease(H.fall); o.cam = crossing(f); o.sun = lerp(20, 16, f);
+    const heldA = sstep(0.35, 0.7, H.hp);
+    o.route = heldA > 0.01 ? { pts: ROUTE_HELD, frac: 1, alpha: heldA, w: 1.6 } : { pts: ROUTE_WARM, frac: H.rel >= 0 ? sstep(H.rel + 1, H.rel + 2.2, t) : 1, alpha: 1 };
+    if (!H.used) { o.thread = { at: JOB, km: D.trips.warm.km, grow: 1 }; o.level = { from: HOME, to: JOB, a: 1 }; }
+    if (H.lvl > 0) { const u = ease(H.lvl); o.level = { from: HOME, to: [lerp(HOME[0], CH[0], u), lerp(HOME[1], CH[1], u)], a: 1, w: 1.1 }; }
+    if (H.stand > 0) o.thread = { at: CH, km: D.trips.held.km, grow: ease(H.stand), w: 1.3 };
+    o.pour = H.pour; const sl = ease(H.slide); o.grain = [lerp(HOME[0], GEND[0], sl * sl), lerp(HOME[1], GEND[1], sl * sl)];
+    o.words = !H.used ? (t > 0.6 ? W.hold : '') : hold.on ? (hold.auto && t - H.autoT < 2.5 ? W.auto : '')
+      : H.rel >= 0 && H.met >= 1.5 ? (t - H.rel > 6.5 ? W.L6 : t - H.rel > 2.5 ? `${W.L4}<br>${W.L5}` : '') : '';
+    if (H.rel >= 0 && H.met >= 1.5 && t - H.rel > 10.5) go(4);
+  } else if (beat === 4) {                                          // B5 and B6: the move; the second hold; the crater
+    if (t < HOLD2) { hold.on = hold.auto = false; } else holdDynamics(dt, HOLD2 + num('autoat2', 2.5), 2.5);   // the second hold opens with its invitation
+    if (H.hp >= 0.97) H.met += dt;
+    const fly = ease(t / 4.5), mv = sstep(4.6, 6.6, t); S.w = rungW(0); S.dawn = 0; S.mv = mv; S.hm = H.hp;
+    o.cam = mixRest(CHAMBER, CRATER, fly); o.sun = lerp(16, 20, fly);
+    o.ring = sstep(2.8, 3.3, t); o.ab = sstep(3.0, 4.5, t);
+    o.route = { pts: ROUTE_WARM, frac: 1, alpha: 1 - sstep(0, 2, t) };
+    o.words = !H.used ? (t > HOLD2 ? W.again : t > 8.4 ? W.falls : t > 4.6 ? W.moved : t > 0.6 ? W.moving : '')
+      : hold.on ? (hold.auto && t - H.autoT < 2.5 ? W.auto : '') : H.rel >= 0 && H.met >= 2.5 ? (t - H.rel > 9 ? W.L12 : t - H.rel > 5.5 ? W.L11 : t - H.rel > 2.5 ? W.answer : '') : '';
+    if (H.rel >= 0 && H.met >= 2.5 && t - H.rel > 12.5) go(5);
+  } else {                                                          // a work opened
+    const fly = ease(t / 4.5); S.w = rungW(0); S.dawn = 0; S.mv = 1; S.hm = 0;   // the land keeps the visitor's move
+    o.cam = mixRest(CRATER, WORK, fly); o.sun = lerp(20, 30, fly); o.plinths = true; o.flat = fly;
+    if (t > 1.2) $('rec').classList.add('on');
+    o.words = '';
+  }
+}
+// ================= frame =================
+let last = performance.now(), lastKey = '', flowPrev = null;
+const SLOW = num('slow', 1), STOP = num('at', Infinity), HOLD_AT = num('holdAt', Infinity), REL_AT = num('releaseAt', Infinity), holdDone = [false, false];   // capture aids
+const REST = Q.has('rest') ? (v => ({ ex: v[0], ey: v[1], eh: v[2], ax: v[3], ay: v[4], ah: v[5], fov: v[6] || 50, abs: v[7] === 1 }))(Q.get('rest').split(',').map(Number)) : null;   // capture aid: any rest
+let warm = 0, frameNo = 0, globDirty = true, detDirty = true, detAt = [1e9, 1e9];
+const fts = [], dbg = Q.has('debug') ? Object.assign(document.body.appendChild(document.createElement('div')), { className: 't', style: 'right:40px;top:22px;font:12px/1.4 "JB Mono",monospace' }) : null;
+function perf() { let w = 0; for (let i = 1; i < fts.length; i++) w = Math.max(w, fts[i] - fts[i - 1]); return { fps: Math.round(fts.length / 2), worstMs: +w.toFixed(1) }; }
+function frame(ms) {
+  requestAnimationFrame(frame);
+  fts.push(ms); while (fts[0] < ms - 2000) fts.shift();
+  if (dbg) { const p = perf(); dbg.textContent = `${p.fps} fps, worst frame ${p.worstMs} ms, beat ${beat + 1}, t ${bt.toFixed(1)} s`; }
+  const raw = ms - last; let dt = clamp(raw / 1000, 0, 0.05) * SLOW; last = ms;
+  if (warm < 4) { warm = raw < 34 ? warm + 1 : 0; if (ms < 6000) dt = 0; }   // the clock waits for a warm renderer (programs linked, first bakes done), at most 6 s from load: first light never stutters
+  if (bt + dt > STOP) dt = Math.max(0, STOP - bt);                 // for stills: ?at= stops the clock at that time in the beat
+  bt += dt;
+  if (bt >= HOLD_AT && !holdDone[0]) { holdDone[0] = true; setHold(true); }
+  if (bt >= REL_AT && !holdDone[1]) { holdDone[1] = true; setHold(false); }
+  update(bt, dt);
+  if (REST) OUT.cam = at3(REST);
+  // the land on the GPU
+  U.uW.value.set(S.w[0], S.w[1], S.w[2], S.w[3]); U.uW4.value = S.w[4]; U.uMv.value = S.mv; U.uHm.value = S.hm; U.uDawn.value = S.dawn; U.uCap.value = capOf(S);
+  if (S.dawn > 0) { BYX.forEach((j, i) => { pxData[4 * i + 2] = digOff(j, S.dawnT); }); tPx.needsUpdate = true; }
+  U.uFlat.value = OUT.flat;
+  setSun(OUT.sun); postMat.uniforms.uExp.value = num('exp', 1) * lerp(0.5, 0.27, sstep(8, 30, OUT.sun));   // a higher sun, a shorter exposure
+  place(OUT.cam);
+  const key = [...S.w, S.mv, S.hm, S.dawn, S.dawn > 0 ? S.dawnT : 0, U.uCap.value].map(v => v.toFixed(4)).join();
+  // the baked land (for shadows only) follows a moving land every few frames, and always catches its final state
+  frameNo++; const changed = key !== lastKey; if (changed) { globDirty = detDirty = true; lastKey = key; }
+  if (globDirty && (frameNo % 3 === 0 || !changed || frameNo < 3)) { bake(rtGlob, B.x0, B.y0, BW, BH); globDirty = false; }
+  const fx = camera.position.x, fy = camera.position.y, dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const dl = Math.hypot(dir.x, dir.y) || 1, DW = S.dawn > 0, DS = DW ? 16 : 32, dc = [fx + dir.x / dl * DS * 0.38 - DS / 2, fy + dir.y / dl * DS * 0.38 - DS / 2];
+  if (Math.hypot(dc[0] - detAt[0], dc[1] - detAt[1]) > 0.04) detDirty = true;
+  if (detDirty) {   // the fine bake follows every frame: a bake a frame old leaves a texel grid of false shadow on sand the eye is close to
+    detAt = dc; const rt = DW ? rtDawn : rtDet; U.uDet.value.set(dc[0], dc[1], DS, DS); U.tDet.value = rt.texture; bake(rt, dc[0], dc[1], DS, DS); detDirty = false; }
+  // grainflow runs only while the land moves
+  const f = [...S.w, S.mv, S.hm, S.dawn]; if (flowPrev) { let m = 0; f.forEach((v, i) => m += Math.abs(v - flowPrev[i])); if (S.dawn > 0 && S.dawnT > 1.6 && S.dawnT < 7.6) m += 0.02; U.uFlow.value += Math.min(1.5, m / Math.max(dt, 1e-3) * 0.8) * dt; } flowPrev = f;
+  // lines
+  const r = OUT.route; if (r) routeLine.set(curved(drape(r.pts, r.frac)), r.alpha, r.w || 2.2); else routeLine.visible = false;
+  if (OUT.thread) { const [x, y] = OUT.thread.at, z0 = landZ(x, y), z1 = z0 + OUT.thread.km * V * OUT.thread.grow; threadLine.set(curved([[x, y, z0], [x, y, z1]]), 1, OUT.thread.w || 1.8); } else threadLine.visible = false;
+  if (OUT.level) { const z = landZ(OUT.level.from[0], OUT.level.from[1]) + 0.002; levelLine.set(curved([[...OUT.level.from, z], [...OUT.level.to, z]]), OUT.level.a, OUT.level.w || 1.4); } else levelLine.visible = false;
+  if (OUT.ring > 0) ringLine.set(curved(RING.map(([x, y]) => [x, y, lift(x, y, landZ(x, y)) + 0.02])), OUT.ring, 2); else ringLine.visible = false;
+  if (OUT.ab > 0) abLine.set(curved(drape(AB, OUT.ab).map(([x, y, z]) => [x, y, z + 0.02])), 1, 2); else abLine.visible = false;
+  corridorLines.forEach((l, i) => { if (OUT.plinths) l.set(curved(D.work.corridor[i].map(([x, y]) => [x, y, landZ(x, y) + 0.003])), 1, 2.5); else l.visible = false; });
+  plinths.visible = OUT.plinths;
+  // the grain and the pour
+  const g = OUT.grain, gz = landZ(g[0], g[1]) + 0.0125; grainGeo.attributes.position.array.set([g[0], g[1], curveZ(g[0], g[1], gz)]); grainGeo.attributes.position.needsUpdate = true;
+  beads.visible = OUT.pour > 0.001; beadMat.uniforms.uPour.value = OUT.pour; beadMat.uniforms.uBack.value = hold.on ? 0 : 1;
+  heapMesh.material.uniforms.uF.value = heapF(OUT.pour); heapMesh.visible = heapF(OUT.pour) > 0;
+  beadMat.uniforms.uSunV.value.copy(U.uSunDir.value).transformDirection(camera.matrixWorldInverse);
+  // words
+  say(OUT.words);
+  // draw
+  skyMat.uniforms.uInvVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+  renderer.setRenderTarget(hdr); renderer.clear(); renderer.render(scene, camera);
+  postMat.uniforms.uT.value = ms / 1000;
+  renderer.setRenderTarget(null); renderer.render(postScene, orthoCam);
+}
+// compile every program now, so nothing stalls the first time it appears (the grains first show mid-fall)
+{ const hidden = [beads, heapMesh, plinths, grain, routeLine, threadLine, levelLine, ringLine, abLine, ...corridorLines].filter(o => !o.visible);
+  hidden.forEach(o => o.visible = true); place(at3(LOW));
+  renderer.setRenderTarget(hdr); renderer.compile(scene, camera);                 // programs are keyed on the target they draw into
+  renderer.setRenderTarget(rtGlob); renderer.compile(bakeScene, orthoCam); renderer.setRenderTarget(null); renderer.compile(postScene, orthoCam);
+  hidden.forEach(o => o.visible = false); }
+go(num('beat', 1) - 1); bt = num('t', 0);
+requestAnimationFrame(ms => { last = ms; frame(ms); });
+window.__preview = { go, hold: on => setHold(on, false), get beat() { return beat; }, get t() { return bt; }, perf, S, H, OUT, CHAMBER, MID, HIGH, LOW, MORN, TRIP, CRATER, WORK, landZ,
+  px: (x, y, z) => { const v = new THREE.Vector3(x, y, curveZ(x, y, z)).project(camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; },   // for checks: a world point on screen
+  HOME, JOB, CH, V, U };
+</script>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav></body>
+</html>

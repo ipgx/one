@@ -1,0 +1,5 @@
+12-21 15:38 SUPERVISOR handed the preview to GPT 6.3 Astra at the owner's request (the Fable limit resets 25 Dec); the data step was already done
+12-21 15:38 === stage preview started
+12-21 15:38 start  pv-look-1 (try 1)
+12-21 15:38 start  pv-look-2 (try 1)
+12-21 15:39 start  pv-look-3 (try 1)

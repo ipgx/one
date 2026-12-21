@@ -11,8 +11,10 @@ export const meta = {
 
 // args: { letter, dir, model, stage: 'direct' | 'preview' | 'core' | 'works',
 //         from?: 'red-team' | 'direction-gate'   (concept stage only: the work before this point is already on disk),
-//         missing?: ['mathematician', ...]        (concept writers whose concept was never written) }
-const { letter, dir, model, stage, from, missing = [] } = args
+//         missing?: ['mathematician', ...]        (concept writers whose concept was never written),
+//         fresh?: true                            (a new option: start with the six researchers and all three concept writers) }
+// Leave model out to use the session's own model.
+const { letter, dir, model, stage, from, fresh = false, missing = fresh ? ['mathematician', 'architect', 'dramatist'] : [] } = args
 const root = 'C:\\Users\\paragg\\Documents\\Projects_2026\\Archive\\100X\\Portfolio-Website-Biomorphic\\round-2'
 const MAX = 3   // hires per job
 const PHASE = { direct: 'Concept', preview: 'Preview', core: 'Core', works: 'Works' }[stage]
@@ -31,7 +33,7 @@ const run = async (label, role, file, heading, extra = '') => {
 An earlier agent may have left partial work for this job on disk (a run was interrupted). Check first and build on what is sound.
 The owner can write to your team directly: if OWNER-MESSAGES.md exists in your option folder, read it before you start and once more before you finish. Do what applies to your job, and answer each note you act on with two or three plain lines appended to OWNER-REPLIES.md (say which note, and sign with your role).
 When you finish, return a summary of at most six lines: what you produced (file paths) and the single most important thing in it.`
-  const opts = { label: `${letter} ${label}`, phase: PHASE, model, effort: 'max' }
+  const opts = { label: `${letter} ${label}`, phase: PHASE, ...(model && { model }), effort: 'max' }
   const first = await agent(prompt, opts)
   if (first) return first
   log(`${letter} ${label}: first attempt died, trying once more`)
@@ -62,7 +64,7 @@ const gate = async (name, n, heading, extra, rules = 'gate.md') => {
   const file = `reviews/${name}-${n}.md`
   const prompt = `${ask('gate reviewer (you can fire agents and have them replaced)', rules, heading, `${extra}\nThis is review number ${n} at this gate. Write your review to ${file}`)}
 Then return the same verdicts you wrote in the file.`
-  const opts = { label: `${letter} GATE ${name} ${n}`, phase: PHASE, model, effort: 'max', schema: VERDICTS }
+  const opts = { label: `${letter} GATE ${name} ${n}`, phase: PHASE, ...(model && { model }), effort: 'max', schema: VERDICTS }
   const v = (await agent(prompt, opts)) || (await agent(prompt, { ...opts, label: `${letter} GATE ${name} ${n} (retry)` }))
   if (!v) { log(`${letter} gate ${name} ${n}: the reviewer died twice, treated as KEEP`); return { file, verdicts: [], fired: [] } }
   for (const x of v.verdicts) log(`${letter} gate ${name} ${n}: ${x.verdict} ${x.name}: ${x.why}`)
@@ -76,6 +78,19 @@ const out = { letter, stage, gates: [] }
 phase(PHASE)
 
 if (stage === 'direct') {
+  if (fresh) {
+    // Six researchers side by side, then the research gate. A fired researcher is replaced once.
+    const STRANDS = [
+      ['web', 'Strand 1: the awarded web and how it is built', '01-web-and-3d-craft'], ['taste', 'Strand 2: design taste on GitHub', '02-github-design-taste'],
+      ['art', 'Strand 3: art and architecture', '03-art-and-architecture'], ['science', 'Strand 4: the science and mathematics of the seed', '04-science-and-math'],
+      ['place', 'Strand 5: the place and the material', '05-place-and-material'], ['awe', 'Strand 6: awe, presence, revelation and voice', '06-awe-presence-voice'],
+    ]
+    const strand = ([key, heading, file], i, tag = '', note = '') => run(`research ${key}${tag}`, `researcher (strand ${i + 1})`, 'research.md', heading, `Write research/${file}.md. ${note}`)
+    await parallel(STRANDS.map((s, i) => () => strand(s, i)))
+    const g = await gate('research', 1, 'Research gate', `Use these names in your verdict lines: ${STRANDS.map(s => s[0]).join(', ')}.`)
+    out.gates.push(g)
+    await parallel(STRANDS.map((s, i) => [s, i]).filter(([s]) => g.fired.some(f => f.includes(s[0]))).map(([s, i]) => () => strand(s, i, ' (hire 2)', replaced(g, `research/${s[2]}.md`, 2))))
+  }
   if (!from) {
     await parallel(missing.map(v => () => run(`concept ${v}`, `concept writer (the ${v})`, 'concept.md', 'Concept', `Your vantage: the ${v}. Write concepts/concept-${v}.md.`)))
     // Concept gate. A fired concept writer is replaced by a writer with a different vantage; replacements are reviewed once more.

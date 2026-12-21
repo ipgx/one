@@ -1,12 +1,13 @@
 # Round 2 brief: an experience, not a page
 
-Three teams each build one option of a portfolio website for a travel demand modeler and transportation planner in Central Florida. Each team works alone, does its own research, defines its own art and architecture principles, and builds in real-time 3D. Read this whole brief, then your `OPTION.md`, then your role file.
+Four teams each build one option of a portfolio website for a travel demand modeler and transportation planner in Central Florida. Each team works alone, does its own research, defines its own art and architecture principles, and builds in real-time 3D. Read this whole brief, then your `OPTION.md`, then your role file.
 
 | Option | Folder | Built by |
 |---|---|---|
 | A | `option-a-fable/` | Claude Fable 5.2, max effort |
 | B | `option-b-opus/` | Claude Opus 5.5, max effort |
 | C | `option-c-gpt/` | GPT 6.3 Astra through the Codex CLI, ultra effort |
+| D | `option-d-opus56/` | Claude Opus 5.6, max effort (joined on 21 December 2026) |
 
 ## 1. The owner's words
 
@@ -54,7 +55,7 @@ Your team must research art and architecture and then **define** five to nine na
 
 ## 6. Seeds
 
-Each option has a seed in its `OPTION.md`: a territory and a true thing at its heart. The three seeds are far apart on purpose: **A is LIFE, B is MASS, C is TIME.** A seed is a starting point, not a cage. Verify every claim in it yourself. If your own research finds something stranger and truer, take it, as long as you stay out of the other two territories and still pass every test.
+Each option has a seed in its `OPTION.md`: a territory and a true thing at its heart. The seeds are far apart on purpose: **A is LIFE, B is MASS, C is TIME, D is TENSION.** A seed is a starting point, not a cage. Verify every claim in it yourself. If your own research finds something stranger and truer, take it, as long as you stay out of the other territories and still pass every test.
 
 ## 7. What must stay true
 

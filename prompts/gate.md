@@ -35,6 +35,17 @@ Then, for each verdict:
 - **Required fixes** (on KEEP). Numbered and concrete. The next agent must do them.
 - **Note for the replacement** (on FIRE). Why the last agent was fired; what in their work is worth keeping; what to do differently; and one direction they did not dare.
 
+## Research gate
+
+Six researchers have each written one note in `research/`. Everything later stands on these notes. Your prompt gives the names to use: web, taste, art, science, place, awe (files `01` to `06`). Read all six whole and judge each researcher separately. The owner asked for "thorough research" in those words.
+
+- Open at least five of the sources in each note yourself, the ones the concept will lean on most. Do they exist, and do they say what the note says?
+- Redo the one computation in the science note that matters most, and one in the place note, with your own few lines on the real data.
+- Did the researcher go and look, or write from memory? Are the claims specific (names, dates, numbers, addresses), and is what could not be confirmed marked?
+- Does the note end in proposals a concept writer could use tomorrow, each tied to a finding? Did it find anything the seed did not already say?
+
+Fire a researcher for a note that is thin, generic, from memory, wrong at its centre, or a tidy summary of the seed. The replacement is not reviewed again, so make your note to them complete. On KEEP, list as required fixes the claims the concept writers must not use as they stand.
+
 ## Concept gate
 
 Concept writers have each written one concept in `concepts/`. Your prompt lists the files and the names to use. Judge each writer separately; read `research/` first so you know what they had to work with.

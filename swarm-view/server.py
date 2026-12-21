@@ -14,14 +14,14 @@ sys.path.insert(0, str(HERE))
 import gallery   # the page of every researched website
 ROUND = HERE.parent
 RUNS = Path.home() / '.claude/projects/C--Users-USER-Documents-Projects-2026-Archive-100X/7e7531bf-70f5-40aa-bd03-2d4171bbe89a/subagents/workflows'
-OPTIONS = {'A': 'option-a-fable', 'B': 'option-b-opus', 'C': 'option-c-gpt'}
+OPTIONS = {'A': 'option-a-fable', 'B': 'option-b-opus', 'C': 'option-c-gpt', 'D': 'option-d-opus56'}
 STALE = 45 * 60   # an agent with no result whose record has been silent this long was lost (a crash or a stop)
 NAMES = ('Bolt Pixel Rivet Gizmo Sprocket Widget Nimbus Quill Tinker Cog Dash Echo Flint Gadget Halo Indigo Jolt Kite Lumo Mako '
          'Nova Onyx Piper Quartz Rook Sonar Tango Umbra Volt Wren Xeno Yoyo Zinc Abacus Beacon Cinder Dynamo Ember Fuse Glitch '
          'Hopper Ion Jigsaw Kelvin Lattice Mica Neon Orbit Pulse Quasar Relay Spark Torque Vector Whisk Axle Buzz Circuit Diode '
          'Flux Gear Hex Inkwell Jumper Knob Lever Motor Nib Ohm Piston Radar Servo Truss Valve Watt Zigzag Anvil Bobbin Clamp '
          'Dial Easel Fathom Gimbal Hinge Iris Jib Keel Loom Mortar Notch Opal Prism Quoin Ratchet Spindle Trowel').split()
-MODELS = {'fable': 'Claude Fable 5.2 · max', 'opus': 'Claude Opus 5.5 · max'}
+MODELS = {'claude-fable-5-2': 'Claude Fable 5.2 · max', 'claude-opus-5-5': 'Claude Opus 5.5 · max', 'claude-opus-5-6': 'Claude Opus 5.6 · max'}
 _cache = {}
 PATHS = {}   # agent id -> its transcript or log
 REPORTS = {}   # agent id -> the report it handed in
@@ -128,13 +128,13 @@ def claude_agents(now):
             if not tr.exists(): continue
             info = cached(meta, lambda p: json.loads(p.read_text(encoding='utf-8')))
             label = info.get('description') or '?'
-            team = label[0] if label[:2] in ('A ', 'B ') else 'S' if label.lower().startswith(('scout', 'curator')) else None
+            team = label[0] if label[:1] in OPTIONS and label[1:2] == ' ' else 'S' if label.lower().startswith(('scout', 'curator')) else None
             if not team: continue
-            role = label[2:] if team in 'AB' else label
+            role = label[2:] if team in OPTIONS else label
             last = tr.stat().st_mtime
             status = 'done' if aid in done else 'working' if now - last < STALE else 'lost'
             a = {'id': aid, 'team': team, 'role': role, 'station': station_of(role), 'status': status,
-                 'model': MODELS.get(info.get('model'), info.get('model') or ''), 'start': tr.stat().st_ctime, 'last': last, 'doing': ''}
+                 'model': MODELS.get(info.get('pickedEffortModel'), info.get('pickedEffortModel') or info.get('model') or ''), 'start': tr.stat().st_ctime, 'last': last, 'doing': ''}
             PATHS[aid] = tr
             if status == 'working':
                 calls = cached(tr, recent)['calls']
@@ -196,8 +196,8 @@ def codex_recent(path):
     return {'calls': calls[-40:], 'said': said[:700], 'files': []}
 
 
-def codex_agents(now, events):
-    folder = ROUND / OPTIONS['C'] / '_swarm'
+def codex_agents(now, events, team):
+    folder = ROUND / OPTIONS[team] / '_swarm'
     p = folder / 'progress.txt'
     if not p.exists(): return []
     year, agents, newest = time.localtime(now).tm_year, {}, None
@@ -217,7 +217,7 @@ def codex_agents(now, events):
             for a in agents.values():
                 if a['state'] == 'working': a.update(state='lost', last=t)
         elif word in ('SUPERVISOR', 'REFUSED', 'STOPPED:') or rest.startswith('=== machine'):
-            events.append({'t': t, 'team': 'C', 'text': rest.lstrip('= ')[:160]})
+            events.append({'t': t, 'team': team, 'text': rest.lstrip('= ')[:160]})
     out = []
     for label, a in agents.items():
         log = folder / f'{label}.log'
@@ -226,7 +226,7 @@ def codex_agents(now, events):
             alive = log.exists() and now - log.stat().st_mtime < STALE
             status = 'working' if alive else 'lost'
         role = role_c(label)
-        b = {'id': 'c-' + label, 'team': 'C', 'role': role, 'station': station_of(role), 'status': status, 'model': 'GPT 6.3 Astra · ultra',
+        b = {'id': ('c-' if team == 'C' else f'c-{team}-') + label, 'team': team, 'role': role, 'station': station_of(role), 'status': status, 'model': 'GPT 6.3 Astra · ultra',
              'start': a['start'], 'last': log.stat().st_mtime if status == 'working' else a['last'], 'doing': ''}
         if log.exists(): PATHS[b['id']] = log
         last = folder / f'{label}.last.txt'   # Codex's final message for this step
@@ -251,13 +251,13 @@ def apply_reviews(agents, events):
     for team, folder in OPTIONS.items():
         mine = [a for a in agents if a['team'] == team]
         for f in sorted((ROUND / folder / 'reviews').glob('*.md')):
-            m = re.match(r'(concepts|direction|opening|works)-(\d+)\.md$', f.name)
+            m = re.match(r'(research|concepts|direction|preview|opening|works)-(\d+)\.md$', f.name)
             if not m: continue
             gate, n, when, fired = m.group(1), int(m.group(2)), f.stat().st_mtime, []
             hire = '' if n == 1 else f' (hire {n})'
             for name, verdict in cached(f, verdicts):
                 if verdict != 'FIRE': continue
-                wanted = {'concepts': [f'concept {name}'],
+                wanted = {'concepts': [f'concept {name}'], 'research': [f'research {name}'], 'preview': ['preview build' + hire, 'preview: build' + hire],
                           'direction': ['director' + hire, 'director final' + hire],
                           'opening': ['build core' + hire],
                           'works': ['build works'] if n == 1 else [f'fix {n - 1}', f'rework {n - 1} (replacement)']}[gate]
@@ -271,7 +271,7 @@ def apply_reviews(agents, events):
             events.append({'t': when, 'team': team, 'text': f'Review at the {gate} gate (number {n}): {words}', 'kind': 'fire' if fired else 'keep'})
 
 
-SEEDS = {'A': 'LIFE', 'B': 'MASS', 'C': 'TIME'}
+SEEDS = {'A': 'LIFE', 'B': 'MASS', 'C': 'TIME', 'D': 'TENSION'}
 
 
 def option(letter, agents):
@@ -312,6 +312,8 @@ def option(letter, agents):
                   else "New director's concept is written: red team and review under way" if o['verdict'] == 'FIRE' and o.get('concept_t', 0) > o.get('review_t', 0)
                   else 'Director fired: a replacement is directing' if o['verdict'] == 'FIRE'
                   else 'Direction: choosing and sharpening the concept' if any('director' in a['role'] or 'red team' in a['role'] or 'direction' in a['role'].lower() for a in busy)
+                  else 'Research: six researchers, then a review' if any('research' in a['role'].lower() for a in busy)
+                  else 'Concept written; the final decision and review are still owed' if o['title']
                   else 'Concepts: writing and review' if busy else 'Idle')
     o['ready'] = kept
     return o
@@ -351,7 +353,7 @@ _tok = HERE / '.token'   # kept across restarts, so a page that is already open 
 if not _tok.exists(): _tok.write_text(secrets.token_hex(16), encoding='utf-8')
 TOKEN = _tok.read_text(encoding='utf-8').strip()   # the page sends it back with every note, so no other website open on this machine can write one
 # The project managers: one live agent for each option, on that option's own model, always on the floor.
-PMS = {'A': ('FABLE', 'Claude Fable 5.2', 'claude-fable-5-2'), 'B': ('OPUS', 'Claude Opus 5.5', 'claude-opus-5-5'), 'C': ('ASTRA', 'GPT 6.3 Astra', 'gpt-6.3-astra')}
+PMS = {'A': ('FABLE', 'Claude Fable 5.2', 'claude-fable-5-2'), 'B': ('OPUS', 'Claude Opus 5.5', 'claude-opus-5-5'), 'C': ('ASTRA', 'GPT 6.3 Astra', 'gpt-6.3-astra'), 'D': ('OPUS 5.6', 'Claude Opus 5.6', 'claude-opus-5-6')}
 _lock = threading.Lock()
 
 
@@ -370,19 +372,26 @@ def post(thread, who, text):
     with _lock, CHAT.open('a', encoding='utf-8') as f: f.write(json.dumps({'t': time.time(), 'thread': thread, 'who': who, 'text': text.strip()}) + '\n')
 
 
+def ask_gpt(folder, prompt):
+    """One answer from GPT 6.3 Astra through Codex, read-only."""
+    out = Path(tempfile.gettempdir()) / f'pm-{folder.name}-{time.time():.0f}.txt'
+    subprocess.run([tool('codex'), 'exec', '-m', PMS['C'][2], '-c', 'model_reasoning_effort="medium"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '-C', str(folder), '-o', str(out), prompt],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=420, cwd=folder)
+    return out.read_text(encoding='utf-8', errors='replace').strip() if out.exists() else ''
+
+
 def ask_model(letter, prompt):
     """One answer from the option's own model, run read-only in the option's folder."""
     name, _, model = PMS[letter]
     folder = ROUND / OPTIONS[letter]
     try:
-        if letter == 'C':
-            out = Path(tempfile.gettempdir()) / f'pm-{letter}-{time.time():.0f}.txt'
-            subprocess.run([tool('codex'), 'exec', '-m', model, '-c', 'model_reasoning_effort="medium"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '-C', str(folder), '-o', str(out), prompt],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=420, cwd=folder)
-            text = out.read_text(encoding='utf-8', errors='replace') if out.exists() else ''
+        if letter == 'C': text = ask_gpt(folder, prompt)
         else:
             r = subprocess.run([tool('claude'), '-p', prompt, '--model', model, '--effort', 'medium', '--allowedTools', 'Read,Grep,Glob'], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=420, cwd=folder)
-            text = r.stdout
+            text = '\n'.join(l for l in r.stdout.splitlines() if not l.startswith('[claude-code:'))
+            if r.returncode and re.search(r'hit your .{0,40}limit', r.stdout + r.stderr):   # its model is out of usage: GPT stands in, and says so
+                until = re.search(r'resets ([^(\n]+)', r.stdout + r.stderr)
+                return f"({name} is out of usage{' until ' + until.group(1).strip() if until else ''}. GPT 6.3 Astra is answering in its place.)\n" + ask_gpt(folder, prompt)
         return text.strip() or f'({name} gave no answer. Claude, the supervisor, has been told.)'
     except Exception as e:
         return f'({name} could not answer: {type(e).__name__}. Claude, the supervisor, has been told.)'
@@ -466,7 +475,7 @@ PORT = 4190
 
 def status(inner=False):
     now, events = time.time(), []
-    agents = claude_agents(now) + codex_agents(now, events)
+    agents = claude_agents(now) + [a for team in OPTIONS for a in codex_agents(now, events, team)]
     apply_reviews(agents, events)
     agents.sort(key=lambda a: (a['start'], a['id']))
     for i, a in enumerate(agents):
@@ -484,7 +493,7 @@ def status(inner=False):
         strikes = [l for l in (HERE / 'publisher-strikes.txt').read_text(encoding='utf-8').splitlines() if l.strip()] if (HERE / 'publisher-strikes.txt').exists() else []
         t = float(rows[-1][0])
         agents.append({'id': 'publisher', 'team': 'S', 'name': 'Courier', 'role': 'publisher: keeps ipgx.github.io/zero in step with the research', 'station': 'curator',
-                       'status': 'working' if now - t < 900 else 'lost', 'model': 'a script that runs every 5 minutes, checked by the supervisor', 'start': float(rows[0][0]), 'last': t,
+                       'status': 'working' if now - t < 900 else 'done', 'model': 'a script that runs every 5 minutes, checked by the supervisor', 'start': float(rows[0][0]), 'last': t,
                        'doing': f'{rows[-1][1]} · {rows[-1][2]}', 'health': 'active', 'healthText': f'{len(strikes)} strike on record; a second one means it is replaced.' if strikes else 'No strikes.',
                        'report': '\n'.join(strikes + ['', 'Last passes:'] + [f"{time.strftime('%H:%M', time.localtime(float(r[0])))}  {r[2]}  ({r[1]})" for r in rows[-6:]])})
     talk = chat()
@@ -552,14 +561,14 @@ class Handler(SimpleHTTPRequestHandler):
             body = f.read_bytes()
             self.send_response(200); self.send_header('Content-Type', 'image/png'); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'max-age=600')
             self.end_headers(); self.wfile.write(body); return
-        m = re.match(r'/option/([ABC])/((?:look-\d/)?(?:mockup-\d+|shot|first|gesture)\.png)$', route)
+        m = re.match(r'/option/([ABCD])/((?:look-\d/)?(?:mockup-\d+|shot|first|gesture)\.png)$', route)
         if m:
             f = ROUND / OPTIONS[m.group(1)] / 'preview' / m.group(2)
             if not f.is_file(): return self.send_error(404)
             body = f.read_bytes()
             self.send_response(200); self.send_header('Content-Type', 'image/png'); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store')
             self.end_headers(); self.wfile.write(body); return
-        m = re.match(r'/concept/([ABC])$', route)
+        m = re.match(r'/concept/([ABCD])$', route)
         if m:
             f = ROUND / OPTIONS[m.group(1)] / 'CONCEPT.md'
             text = f.read_text(encoding='utf-8', errors='replace') if f.exists() else 'No concept has been written yet.'
@@ -592,7 +601,7 @@ if __name__ == '__main__':
         s = status()
         assert len({a['name'] for a in s['agents']}) == len(s['agents']), 'two bots share a name'
         assert all(a['station'] and a['status'] in ('working', 'done', 'fired', 'lost') for a in s['agents'])
-        for team in 'SABCX':
+        for team in 'SABCDX':
             mine = [a for a in s['agents'] if a['team'] == team]
             print(team, {k: sum(1 for a in mine if a['status'] == k) for k in ('working', 'done', 'fired', 'lost')})
             for a in mine:

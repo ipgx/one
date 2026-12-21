@@ -4,6 +4,7 @@
   zero-point-one  round 1: the three first websites, kept as the record
 
     python tools/publish-all.py            stage both under ../_publish/ and print what went in
+    python tools/publish-all.py one        stage just that one
     python tools/publish-all.py --check    stage, then fail if anything private is in the staged text
 
 Only named files and folders are copied (a list of what goes in, not of what stays out), because the working folders also hold
@@ -17,7 +18,9 @@ BIO = R2.parent                                      # round 1 lives beside it
 OUT = BIO / '_publish'
 SITES = {'zero': 'https://ipgx.github.io/zero/', 'zero-point-one': 'https://ipgx.github.io/zero-point-one/', 'one': 'https://ipgx.github.io/one/'}
 NAMES = {'zero': ('ZERO', 'the reference board: every website gathered'), 'zero-point-one': ('ZERO POINT ONE', 'round 1: the three first websites'), 'one': ('ONE', 'round 2: the previews and how they were made')}
-OPTIONS = [('option-a-fable', 'A', 'LIFE', 'Claude Fable 5.2'), ('option-b-opus', 'B', 'MASS', 'Claude Opus 5.5'), ('option-c-gpt', 'C', 'TIME', 'GPT 6.3 Astra')]
+OPTIONS = [('option-a-fable', 'A', 'LIFE', 'Claude Fable 5.2'), ('option-b-opus', 'B', 'MASS', 'Claude Opus 5.5'), ('option-c-gpt', 'C', 'TIME', 'GPT 6.3 Astra'), ('option-d-opus56', 'D', 'TENSION', 'Claude Opus 5.6')]
+ROUND_1 = OPTIONS[:3]   # the fourth option joined in round 2
+NOTE = {'A': 'its preview by GPT 6.3 Astra'}
 SKIP = {'Delte_This', '_scratch', '_swarm', '_work', 'node_modules', '.git', '.claude', '__pycache__', 'tools'}
 TEXT = {'.md', '.txt', '.sh', '.py', '.mjs', '.cjs'}
 PRIVATE = (r'USER', r'@gmail', r'\b(?:\d{1,3}\.){3}\d{1,3}\b(?!\s*(?:mi|km|mph|%|px|s\b))', 'Lockhart', r'bitch', r'\bshit', r'fuck')
@@ -104,7 +107,7 @@ def settle(d):
 
 def zero_point_one():
     d = fresh('zero-point-one'); n = 0; cards = []
-    for folder, letter, _, model in OPTIONS:
+    for folder, letter, _, model in ROUND_1:
         src = BIO / folder
         for part in ('assets', 'css', 'data', 'films', 'js', 'vendor', 'index.html', 'map.html', 'DESIGN-NOTES.md', 'shot-desktop.png', 'shot-phone.png'):
             n += take(src / part, d / folder / part)
@@ -122,7 +125,7 @@ def zero_point_one():
     (d / 'index.html').write_bytes(hub('zero-point-one', 'ZERO POINT ONE · round 1', 'The three first websites. Each is complete and runs here.', body).encode('utf-8'))
     (d / 'README.md').write_bytes(('# ZERO POINT ONE\n\nRound 1 of a portfolio redesign: three complete websites, one from each of three models, built from the same brief. The owner rejected all three as the same kind of page with a different skin. They are kept as the record.\n\n'
         f'- Live: {SITES["zero-point-one"]}\n- Round 2 (the previews and how they were made): {SITES["one"]}\n- The reference board: {SITES["zero"]}\n\n'
-        '| Folder | Built by |\n|---|---|\n' + ''.join(f'| `{f}/` | {m} |\n' for f, _, _, m in OPTIONS) + '\n`BRIEF.md` is the brief the designers were given. `graph/` holds a knowledge graph of the three builds.\n').encode('utf-8'))
+        '| Folder | Built by |\n|---|---|\n' + ''.join(f'| `{f}/` | {m} |\n' for f, _, _, m in ROUND_1) + '\n`BRIEF.md` is the brief the designers were given. `graph/` holds a knowledge graph of the three builds.\n').encode('utf-8'))
     (d / '.nojekyll').write_bytes(b'')
     WROTE.update({d / 'index.html', d / 'README.md', d / '.nojekyll'})
     return d, n, pill(d), settle(d)
@@ -150,20 +153,21 @@ def one():
     blob = 'https://github.com/ipgx/one/blob/main/'
     for folder, letter, seed, model in OPTIONS:
         src = R2 / folder
-        for part in ('OPTION.md', 'CONCEPT.md', 'PRINCIPLES.md', 'BUILD-PLAN.md', 'BUILD-LOG.md', 'DESIGN-NOTES.md', 'SUMMARY.md', 'research', 'concepts', 'reviews', 'critique', 'preview',
-                     'assets', 'css', 'data', 'films', 'js', 'vendor', 'shots', 'index.html', 'plain.html', 'map.html'):
+        pv = src / 'preview'
+        ready = (pv / 'index.html').exists() and (pv / 'shot.png').exists()
+        looks = [k.name for k in sorted(pv.glob('look-*')) if (k / 'index.html').exists() and (k / 'first.png').exists()] if pv.exists() else []   # a look counts once its maker has captured it
+        docs_ = ('OPTION.md', 'CONCEPT.md', 'PRINCIPLES.md', 'BUILD-PLAN.md', 'BUILD-LOG.md', 'DESIGN-NOTES.md', 'SUMMARY.md', 'research', 'concepts', 'reviews', 'critique')
+        site_ = ('preview', 'assets', 'css', 'data', 'films', 'js', 'vendor', 'shots', 'index.html', 'plain.html', 'map.html')   # what a preview needs to run: only once there is one to open
+        for part in docs_ + (site_ if ready or looks else ()):
             n += take(src / part, d / folder / part)
         n += take(src / '_swarm' / 'progress.txt', d / folder / 'PROGRESS.txt')
         title, line = concept(folder)
-        pv = src / 'preview'
-        ready = (pv / 'index.html').exists()
-        looks = [k.name for k in sorted(pv.glob('look-*')) if (k / 'index.html').exists()] if pv.exists() else []
         pic = f'<a href="{folder}/preview/"><img src="{folder}/preview/shot.png" alt="Option {letter}: the strongest frame of its preview"></a>' if (pv / 'shot.png').exists() else '<div class="card-empty dim">No picture yet.</div>'
         docs = ' · '.join(f'<a href="{blob}{folder}/{f}">{label}</a>' for f, label in (('CONCEPT.md', 'concept'), ('PRINCIPLES.md', 'principles'), ('BUILD-PLAN.md', 'build plan'), ('SUMMARY.md', 'summary')) if (src / f).exists())
         dirs = ' · '.join(f'<a href="https://github.com/ipgx/one/tree/main/{folder}/{f}">{f}</a>' for f in ('research', 'concepts', 'reviews', 'critique') if (src / f).exists() and any((src / f).iterdir()))
-        cards.append(f'<div class="card">{pic}<h3>Option {letter} · {seed}</h3><p class="dim">{model}</p>'
-                     + (f'<p><b>{html.escape(title)}</b><br>{html.escape(line)}</p>' if title else '<p class="dim">Its concept is still being chosen.</p>')
-                     + (f'<a class="go" href="{folder}/preview/">Open the preview</a>' if ready else '<p class="dim">Its preview is being made.</p>')
+        cards.append(f'<div class="card">{pic}<h3>Option {letter} · {seed}</h3><p class="dim">{model}{"; " + NOTE[letter] if letter in NOTE else ""}</p>'
+                     + (f'<p><b>{html.escape(title)}</b><br>{html.escape(line)}</p>' if title else '<p class="dim">Its team is in research.</p>' if not any((src / 'concepts').glob('concept-*.md')) else '<p class="dim">Its concept is still being chosen.</p>')
+                     + (f'<a class="go" href="{folder}/preview/">Open the preview</a>' if ready else '<p class="dim">Its preview is being made.</p>' if pv.exists() else '<p class="dim">Its preview comes after the concept.</p>')
                      + ''.join(f'<a class="go" href="{folder}/preview/{k}/">{k.replace("-", " ")}</a>' for k in looks)
                      + f'<p><small>{docs}<br>{dirs}</small></p></div>')
     body = (f'<div class="grid">{"".join(cards)}</div>'
@@ -174,8 +178,8 @@ def one():
             f'<ul><li><a href="{blob}PROCESS.md">The whole process, step by step</a></li><li><a href="{blob}BRIEF.md">The brief</a> and <a href="https://github.com/ipgx/one/tree/main/prompts">every role\'s instructions</a></li>'
             f'<li><a href="references/board.html">The ranked reference board</a> (<a href="{blob}references/BOARD.md">the curator\'s notes</a>; every site gathered is on <a href="{SITES["zero"]}">ZERO</a>)</li>'
             f'<li><a href="https://github.com/ipgx/one/tree/main/swarm-view">The live floor</a>: the page the owner used to watch the agents and talk to each option\'s project manager</li></ul>')
-    (d / 'index.html').write_bytes(hub('one', 'ONE · round 2', 'Three options for one portfolio, each from one true idea about how people move. These are previews for the owner to judge. The builds come after.', body).encode('utf-8'))
-    (d / 'README.md').write_bytes(('# ONE\n\nRound 2 of a portfolio redesign for a transportation planner: three options, each built by a team of agents on one model, each from one true idea about how people move. This repository holds the previews and the whole record of how they were made.\n\n'
+    (d / 'index.html').write_bytes(hub('one', 'ONE · round 2', 'Four options for one portfolio, each from one true idea about how people move. These are previews for the owner to judge. The builds come after.', body).encode('utf-8'))
+    (d / 'README.md').write_bytes(('# ONE\n\nRound 2 of a portfolio redesign for a transportation planner: four options, each built by a team of agents on one model, each from one true idea about how people move. This repository holds the previews and the whole record of how they were made.\n\n'
         f'- Live: {SITES["one"]}\n- Round 1 (the three first websites): {SITES["zero-point-one"]}\n- The reference board (every website gathered): {SITES["zero"]}\n\n'
         '| Option | Folder | Model | Seed |\n|---|---|---|---|\n' + ''.join(f'| {l} | `{f}/` | {m} | {s} |\n' for f, l, s, m in OPTIONS)
         + '\nIn each option folder: `CONCEPT.md`, `PRINCIPLES.md`, `BUILD-PLAN.md`, `research/`, `concepts/`, `reviews/` (the reviewers\' verdicts, firings included), `critique/`, and `preview/`.\n\n'
@@ -202,7 +206,9 @@ def private(root):
 
 
 if __name__ == '__main__':
+    only = [a for a in sys.argv[1:] if not a.startswith('-')]   # e.g. one: stage just that site
     for build in (zero_point_one, one):
+        if only and build.__name__.replace('_', '-') not in only: continue
         d, n, pills, stale = build()
         size = sum(p.stat().st_size for p in d.rglob('*') if p.is_file() and '.git' not in p.parts)
         big = [f'{p.relative_to(d)} {p.stat().st_size >> 20} MB' for p in d.rglob('*') if p.is_file() and p.stat().st_size > 45_000_000]

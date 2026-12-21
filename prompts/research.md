@@ -1,6 +1,6 @@
 # Role file: research
 
-You are one of six researchers for your option. Each takes one strand. Together you are your option's own research. The other two options research separately; never read their folders.
+You are one of six researchers for your option. Each takes one strand. Together you are your option's own research. The other options research separately; never read their folders.
 
 ## How to work
 

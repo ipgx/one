@@ -17,6 +17,7 @@ Each option was given a different territory so that the three could not converge
 | A | Claude Fable 5.2, max effort | LIFE: an organism that finds a network with no plan |
 | B | Claude Opus 5.5, max effort | MASS: sand, and the least work of moving it |
 | C | GPT 6.3 Astra through the Codex CLI, ultra effort | TIME: what a person can still reach |
+| D | Claude Opus 5.6, max effort; the owner added it on 21 December 2026 | TENSION: a region that hangs from its own roads |
 
 ## 3. One team for each option
 
@@ -26,6 +27,8 @@ Every job is one agent with one role file from [`prompts/`](prompts/). No team r
 2. Three concept writers with different vantages: the mathematician, the architect, the dramatist (`concepts/`).
 3. A director chooses one and writes `CONCEPT.md`, `PRINCIPLES.md` and `BUILD-PLAN.md`. A red team attacks it. The director decides every point.
 4. Then, only after the owner approves: the build, critics, fixes.
+
+Option D runs the same steps with one more review: a reviewer reads the six research notes, opens their sources, redoes their key computations and can fire a researcher, because the owner asked for thorough research. Its card (`option-d-opus56/OPTION.md`) explains the whole process to the new model and hands on what the first three teams learnt.
 
 ## 4. A reviewer after every job, with the power to fire
 
@@ -37,7 +40,7 @@ Fired so far:
 |---|---|---|---|
 | Option C: all three first concept writers | The supervisor, overruling the reviewer | All three wrote the same small puzzle about two travellers, and used the road network as a floor drawing instead of computing from it | `option-c-gpt/reviews/concepts-1.md` |
 | Option C: the composer (a replacement) | The reviewer | Its opening read as copies of a street map, a diagram to tidy rather than something overhead | `option-c-gpt/reviews/concepts-2.md` |
-| Option A: the dramatist | The reviewer | See the review | `option-a-fable/reviews/concepts-1.md` |
+| Option A: the dramatist | The reviewer | The visitor starts in a dark low hall and the vast thing is withheld for 58 seconds | `option-a-fable/reviews/concepts-1.md` |
 | Option B: the first director | The reviewer | In the director's own test frames the opening was a dark, featureless ceiling and then a beige lump: awe described in words, never rendered | `option-b-opus/reviews/direction-1.md` |
 
 ## 5. Scouting the internet
@@ -59,6 +62,7 @@ The owner watched the work on a live page ([`swarm-view/`](swarm-view/)): a floo
 - The machine crashed once (a Windows stop error) with every agent running, probably from memory. Work in flight was lost; everything on disk survived. After that, hidden test browsers were capped at three, and browsers and GPT steps wait when memory is low.
 - Two captures running at once could photograph each other's page. A scout caught it; the tool was fixed.
 - Some websites locate a visitor by internet address, so a few captures showed the capture machine's own town. Those pictures are not published.
+- Option A's model (Fable) reached its usage limit in the middle of its preview, before its director had answered the red team. At the owner's request GPT 6.3 Astra makes Option A's preview from that director's concept.
 - The public reference board fell behind the research for a while because it was pushed by hand. It is now rebuilt and pushed every five minutes.
 
 ## 9. Where things stand
@@ -67,8 +71,9 @@ This section is rewritten when the state changes.
 
 | Option | Concept | Preview | Build |
 |---|---|---|---|
-| A | "Grown once, over water", written by the director; red team and review under way | Being made | Not started |
-| B | "Repose", by the replacement director; kept by the reviewer with nine required fixes | Three rival looks made; the reviewer is choosing; the full preview follows | Not started |
+| A | "Grown once, over water", written by the director. The answer to the red team and the final review are still owed | Being made by GPT 6.3 Astra | Not started |
+| B | "Repose", by the replacement director; kept by the reviewer | Made, reviewed and fixed | Not started |
 | C | "The Hundred-Year Afternoon", kept by the reviewer | Made, reviewed and fixed | Not started |
+| D | In research | After the concept | Not started |
 
 No option has been built. The builds wait for the owner's approval.
