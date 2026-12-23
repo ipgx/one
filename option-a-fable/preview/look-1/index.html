@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Look 1: grown once, over water (a sketch of the first sight and the stroke)</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #1a1208; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: crosshair; }
+  p { position: fixed; margin: 0; font: 400 15px/1.45 Overpass, Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", Arial, sans-serif; color: #f6ecd6; text-shadow: 0 0 6px rgba(20, 12, 2, .75), 0 0 1px rgba(20, 12, 2, .9); pointer-events: none; }
+  body::before { content: ""; position: fixed; inset: auto 0 0; height: 150px; background: linear-gradient(transparent,rgba(10,13,16,.73)); pointer-events: none; }
+  #name { left: 28px; bottom: 24px; }
+  #edge { right: 28px; bottom: 24px; display: flex; gap: 24px; }
+  #edge a, #edge button { color: inherit; text-decoration: none; pointer-events: auto; }
+  button { font: inherit; background: none; border: none; padding: 0; text-shadow: inherit; cursor: pointer; }
+  #edge :hover { text-decoration: underline; }
+  #key { position: fixed; inset: auto 28px 64px auto; margin: 0; border: none; max-width: 26em; font: 15px/1.55 Overpass, Bahnschrift, sans-serif; padding: 16px 20px; background: #20150e; color: #fff3d9; }
+  #say { left: 0; right: 0; bottom: 96px; text-align: center; font-size: 19px; opacity: 0; transition: opacity .2s; }
+</style>
+<canvas id="c" aria-label="A translucent living sky over Central Florida that comes down to one point on still water. Drag on the sky to draw on it."></canvas>
+<p id="name">Parag Gupta, PTP, RSP1<br>Travel demand modeler and transportation planner</p>
+<p id="edge"><button popovertarget="key" aria-keyshortcuts="K">Key</button><a href="../../plain.html">Plain</a></p>
+<p id="say" role="status"></p>
+<aside id="key" popover>
+  Draw on the skin. Hold the water to see your line reflected. Drag the water to move.<br><br>
+  I hung the skin at half the height of the pressure field. The sun stays fixed. Blue threads mark my work. This sketch stops before the skin tears.
+</aside>
+<script>
+  addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 'k' && !e.ctrlKey && !e.metaKey) document.getElementById('key').togglePopover();
+  });
+</script>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js" } }</script>
+<script type="module" src="look.js"></script>
+</html>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav>

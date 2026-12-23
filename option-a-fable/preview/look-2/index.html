@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Grown once, over water · Parag Gupta</title>
+<!-- Preview look 2 of "grown once, over water". It leads with PRINCIPLES.md 2: one sun, nothing glows, every colour is light the body did not spend.
+  The first sight and the central gesture only. Real: the mesh, the rule (rule.js, running in worker.js, held against the data by check.mjs),
+  where the body hangs, the roads, the places, the plates. Drawn: the swell, the sheet between the tubes, the sun's place (fixed, see #note).
+  Pipeline: tissue as thickness along the ray into float textures, the same for the twin mirrored and along the sun, one composite pass. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #0e0a06; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: crosshair; }
+  .t { position: fixed; font: 400 15px/1.45 Overpass, Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", Arial, sans-serif; color: #f1e8d6; pointer-events: none; text-shadow: 0 0 2px rgba(18, 11, 4, .95), 0 0 7px rgba(18, 11, 4, .85); }
+  #name { left: 32px; bottom: 26px; }
+  #name span { color: #dcd3c6; }
+  #key { right: 32px; bottom: 26px; pointer-events: auto; text-underline-offset: 4px; }
+  #say { left: 0; right: 0; bottom: 96px; text-align: center; font-size: 19px; opacity: 0; transition: opacity .2s; }
+  #note { right: 32px; top: 26px; font-size: 12px; }
+</style>
+<div id="name" class="t">Parag Gupta, PTP, RSP1<br><span>Travel demand modeler and transportation planner</span></div>
+<a id="key" class="t" href="../../plain.html">Plain</a>
+<div id="say" class="t" role="status"></div>
+<div id="note" class="t">I drew the swell and held the sun still.</div>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { ceiling, tubesNear, touched } from './rule.js';
+
+const [land, body] = await Promise.all(['land.json', 'body.json'].map(f => fetch('../data/' + f).then(r => r.json())));
+const nV = body.X.length, nE = body.A.length, F = body.faces, nF = F.length / 6, EA = body.A, EB = body.B, BX = body.X, BY = body.Y;
+const EXT = 150, EXTS = 200, EXTN = 116;   // half-widths, in km, of the plan textures: the sheet's faces, the light that reaches the ground, the tubes
+const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const heightScale = 0.5, low = body.foods[0];  // W1a keeps more of the reflection in view
+
+// ---- what is drawn: tube radii of the body and of its twin, and where the body hangs, each eased toward the newest state of the rule
+const first = body.snaps[10];
+let tR = Float32Array.from(first.rT, r => r / 100), tRT = tR.slice(), tH = Float32Array.from(first.HT);
+const R = tR.slice(), RT = tRT.slice(), Hh = tH.slice();
+
+// ---- the sheet's surface: the mesh, twice refined (butterfly), so every node keeps its computed height and the funnel is not a pyramid
+function refine(n0, tris) {
+  const key = (a, b) => a < b ? a * 65536 + b : b * 65536 + a, em = new Map(), ea = [], eb = [], opp = [], te = new Int32Array(tris.length);
+  for (let t = 0; t < tris.length; t += 3) for (let j = 0; j < 3; j++) { const a = tris[t + j], b = tris[t + (j + 1) % 3], k = key(a, b); let e = em.get(k); if (e === undefined) { e = ea.length; em.set(k, e); ea.push(a); eb.push(b); opp.push([]); } opp[e].push(tris[t + (j + 2) % 3]); te[t + j] = e; }
+  const m = ea.length, idx = new Int32Array(m * 8), wt = new Float32Array(m * 8);
+  for (let e = 0; e < m; e++) {
+    const a = ea[e], b = eb[e], w = new Map(), add = (v, x) => w.set(v, (w.get(v) || 0) + x); add(a, 0.5); add(b, 0.5);
+    if (opp[e].length === 2) for (const c of opp[e]) { add(c, 1 / 8);
+      for (const [p, q] of [[a, b], [b, a]]) { const far = opp[em.get(key(p, c))].find(v => v !== q); if (far === undefined) { add(p, -1 / 16); add(c, -1 / 16); add(q, 1 / 16); } else add(far, -1 / 16); } }   // at the land's edge the missing wing is the face turned over
+    let j = 8 * e; for (const [v, x] of w) { idx[j] = v; wt[j++] = x; }
+  }
+  const out = new Int32Array(tris.length * 4);
+  for (let t = 0, o = 0; t < tris.length; t += 3, o += 12) { const u = tris[t], v = tris[t + 1], x = tris[t + 2], muv = n0 + te[t], mvx = n0 + te[t + 1], mxu = n0 + te[t + 2]; out.set([u, muv, mxu, v, mvx, muv, x, mxu, mvx, muv, mvx, mxu], o); }
+  return { n0, nV: n0 + m, tris: out, idx, wt };
+}
+const lift = (L, src, dst) => { dst.set(src); for (let i = L.n0, j = 0; i < L.nV; i++) { let s = 0; for (let q = 0; q < 8; q++, j++) s += L.wt[j] * src[L.idx[j]]; dst[i] = s; } return dst; };
+const tri0 = new Int32Array(nF * 3); for (let f = 0; f < nF; f++) for (let j = 0; j < 3; j++) tri0[3 * f + j] = F[6 * f + j];
+const L1 = refine(nV, tri0), L2 = refine(L1.nV, L1.tris), NV = L2.nV, TR = L2.tris;
+const z0 = new Float32Array(nV), z1 = new Float32Array(L1.nV), z2 = new Float32Array(NV), pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3), nor2 = new Float32Array(NV * 3);
+for (const [c, a] of [[0, BX], [1, BY]]) { const v = lift(L2, lift(L1, Float32Array.from(a), new Float32Array(L1.nV)), new Float32Array(NV)); for (let i = 0; i < NV; i++) pos[3 * i + c] = v[i]; }
+const sheetGeo = new THREE.BufferGeometry(); sheetGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sheetGeo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); sheetGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(TR), 1));
+// Interpolate the residual from a logarithmic pressure profile near the sink. Keep each measured height.
+const profile = Float32Array.from(z2, (_, v) => Math.log1p(Math.hypot(pos[3*v] - BX[low], pos[3*v+1] - BY[low])));
+const ring = EA.flatMap((a, e) => a === low ? [EB[e]] : EB[e] === low ? [a] : []);
+const residual = new Float32Array(nV);
+function hang() {   // heights of the nodes -> the surface and its normals
+  for (let v = 0; v < nV; v++) z0[v] = heightScale * ceiling(Hh[v]);
+  const slope = ring.reduce((s, v) => s + z0[v] / profile[v], 0) / ring.length;
+  for (let v = 0; v < nV; v++) residual[v] = z0[v] - slope * profile[v];
+  lift(L2, lift(L1, residual, z1), z2);
+  for (let v = 0; v < NV; v++) pos[3 * v + 2] = Math.max(z2[v] + slope * profile[v], 0);
+  nor.fill(0);
+  for (let t = 0; t < TR.length; t += 3) { const a = 3 * TR[t], b = 3 * TR[t + 1], c = 3 * TR[t + 2], ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    nor[a] += nx; nor[a + 1] += ny; nor[a + 2] += nz; nor[b] += nx; nor[b + 1] += ny; nor[b + 2] += nz; nor[c] += nx; nor[c + 1] += ny; nor[c + 2] += nz; }
+  for (let it = 0; it < 2; it++) { nor2.set(nor); for (let t = 0; t < TR.length; t += 3) { const a = 3 * TR[t], b = 3 * TR[t + 1], c = 3 * TR[t + 2]; for (let j = 0; j < 3; j++) { const x = nor2[a + j], y = nor2[b + j], z = nor2[c + j]; nor[a + j] += 0.5 * (y + z); nor[b + j] += 0.5 * (x + z); nor[c + j] += 0.5 * (x + y); } } }   // the six mesh spokes round a place should not show as a star
+  sheetGeo.attributes.position.needsUpdate = sheetGeo.attributes.normal.needsUpdate = true;
+}
+
+// Fixed morning light for comparing sketches.
+const rad = Math.PI / 180, az = 152 * rad, el = 30 * rad;
+const sun = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el));
+const view = { yaw: az + 15 * rad, pitch: 6 * rad };
+const eye = new THREE.Vector3(BX[low] - 62 * Math.sin(view.yaw), BY[low] - 62 * Math.cos(view.yaw), 2.2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; document.body.prepend(renderer.domElement);
+const cam = new THREE.PerspectiveCamera(62, 1, 0.05, 4000), dummy = new THREE.Camera(); cam.up.set(0, 0, 1);
+const U = {
+  eye: { value: eye }, sun: { value: sun }, ext: { value: EXT }, exts: { value: EXTS }, extn: { value: EXTN },
+  zs: { value: 1 }, plan: { value: 0 }, time: { value: 0 }, tP: { value: null }, tN: { value: null }, who: { value: new THREE.Vector2(1, 0) },
+  cell: { value: 1.83 }, soft: { value: 1.5 }, kern: { value: body.cell_km * 1.2 }, swell: { value: 0.07 },
+  graze: { value: 1.37 }, rimk: { value: 1.5 }, r0: { value: 1.5 }, f0: { value: 0.02 }, fp: { value: 1.69 }, mg: { value: 1 }
+};
+const NRES = Math.min(4096, renderer.capabilities.maxTextureSize);
+const ftex = (w, h) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+const rtPb = ftex(1024, 1024), rtPt = ftex(1024, 1024), rtN = new THREE.WebGLRenderTarget(NRES, NRES, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 16 }), rtS = ftex(2048, 2048), rtA = ftex(2, 2), rtB = ftex(2, 2), rtR = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: false, samples: 4 }), rtL = new THREE.WebGLRenderTarget(2048, 2048, { depthBuffer: false }); U.tN.value = rtN.texture;
+for (const t of [rtA, rtB]) {
+  t.texture.generateMipmaps = true;
+  t.texture.minFilter = THREE.LinearMipmapLinearFilter;
+}
+const add = { depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor };
+const quad = (p, attrs = {}, count = 0) => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex([0, 1, 2, 2, 1, 3]); for (const k in attrs) g.setAttribute(k, new THREE.InstancedBufferAttribute(attrs[k][0], attrs[k][1])); g.instanceCount = count; return g; };
+const SPLAT = [-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], STRIP = [0, -1, 0, 1, -1, 0, 0, 1, 0, 1, 1, 0];
+const mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; return o; };
+
+// ---- the tissue in plan: each face of the mesh is one soft mark. R: tissue, G: alive, B: the weight they are divided by.
+const ctr = new Float32Array(nF * 2); for (let f = 0; f < nF; f++) for (let j = 0; j < 3; j++) { ctr[2 * f] += BX[F[6 * f + j]] / 3; ctr[2 * f + 1] += BY[F[6 * f + j]] / 3; }
+const splatMat = new THREE.ShaderMaterial({ ...add, uniforms: U,
+  vertexShader: 'attribute vec2 ctr, val; uniform float ext, kern; varying vec2 vq, vv; void main() { vq = position.xy; vv = val; gl_Position = vec4((ctr + position.xy * kern) / ext, 0.0, 1.0); }',
+  fragmentShader: 'varying vec2 vq, vv; void main() { float d = dot(vq, vq); if (d >= 1.0) discard; float k = (1.0 - d) * (1.0 - d); gl_FragColor = vec4(vv * k, k, 0.0); }' });
+const netMat = new THREE.ShaderMaterial({ ...add, uniforms: U, blendEquation: THREE.MaxEquation,
+  vertexShader: `attribute vec4 ab; attribute float rad, current; uniform float extn, r0; varying vec2 vl; varying vec3 vs; varying vec2 stream;
+    void main() { vec2 ax = normalize(ab.zw - ab.xy); float len = distance(ab.xy, ab.zw), w = rad * r0 + 0.08, s = position.x * (len + 2.0 * w) - w; vl = vec2(s, position.y * w); vs = vec3(len, w, rad * rad * smoothstep(0.07, 0.11, rad));
+      stream = vec2(current / (current + 0.022), dot(ab.xy, vec2(2.87, 5.14)));
+      gl_Position = vec4((ab.xy + ax * s + vec2(-ax.y, ax.x) * position.y * w) / extn, 0.0, 1.0); }`,
+  fragmentShader: `uniform vec2 who; uniform float time; varying vec2 vl, stream; varying vec3 vs;
+    void main() {
+      float ds = vl.x < 0.0 ? vl.x : max(0.0, vl.x - vs.x);
+      float r = length(vec2(ds, vl.y)) / vs.y;
+      if (r >= 1.0) discard;
+      float travel = stream.x * 2.8 * sin(time * 2.3 + stream.y);
+      float bead = length(vec2(fract(vl.x + travel + stream.y) - 0.5, vl.y));
+      float wall = 1.0 - smoothstep(0.015, 0.115, abs(r - 0.47 * stream.x));
+      float grain = 1.0 - smoothstep(0.03, 0.10, bead);
+      gl_FragColor = vec4(who * (1.0 - r*r) * vs.z, who * (0.85 * wall + 0.7 * grain) * stream.x);
+    }` });
+const GRAIN = `
+  float hash(vec2 p) {
+    vec3 p3 = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+  float noiseAt(vec2 x) {
+    vec2 i = floor(x), f = fract(x);
+    f = f*f*(3.0-2.0*f);
+    return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y) - 0.5;
+  }`;
+const FILM = `uniform sampler2D tP, tN; uniform vec2 who; uniform float ext, extn, time, swell, cell, soft;
+  ${GRAIN}
+  float film(vec2 xy) {
+    vec4 p = texture2D(tP, xy / (2.0 * ext) + 0.5);
+    vec2 m = p.rg / max(p.b, 1e-3);
+    // Refraction inside the wet film, below the scale of one mesh cell.
+    vec2 q = xy * 0.72;
+    vec2 lens = vec2(noiseAt(q),noiseAt(q + 8.6)) + 0.24 * vec2(noiseAt(q*3.1), noiseAt(q*3.1 - 1.8));
+    vec2 uv = (xy + 0.93 * lens) / (2.0 * extn) + 0.5;
+    vec4 net = texture2D(tN, uv);
+    float strand = dot(net.ba, who);
+    vec4 broad = texture2D(tN, uv, soft + 2.5);
+    float bulk = dot(broad.rg, who), veins = dot(broad.ba, who);
+    float tissue = 0.072 + 0.56 * m.r + 0.23 * bulk;
+    float f = (tissue + cell * (0.31 * veins + 0.135 * strand))
+              * smoothstep(0.42, 0.58, m.g) * smoothstep(0.3, 2.6, p.b);
+    f *= 1.0 + 0.13 * noiseAt(q*2.7 + lens) + 0.085 * noiseAt(q*8.0 + lens);
+    return f * (1.0 + swell * sin(6.2832 * (dot(xy, vec2(0.42, -0.91)) / 95.0 + 0.3 * sin(xy.x / 41.0 + 1.3) * sin(xy.y / 57.0) - time / 2.0))); }   // drawn: a swell every two seconds`;
+const PROJ = 'gl_Position = plan > 0.5 ? vec4((wp.xy - wp.z * sun.xy / sun.z) / exts, 0.0, 1.0) : projectionMatrix * viewMatrix * vec4(wp, 1.0); vw = wp;';
+// thickness of the body along the ray, in km of tissue. The sheet adds into R (and R times its distance into A); a vessel writes its outer and inner chords into G and B by MAX, so joints are seamless.
+const sheetMat = new THREE.ShaderMaterial({ ...add, uniforms: U, side: THREE.DoubleSide,
+  vertexShader: `uniform vec3 sun; uniform float exts, zs, plan; varying vec3 vw, vn; void main() { vec3 wp = vec3(position.xy, position.z * zs); vn = vec3(normal.xy, normal.z * zs); ${PROJ} }`,
+  fragmentShader: `uniform vec3 eye, sun; uniform float plan, graze, rimk; varying vec3 vw, vn; ${FILM}
+    void main() {
+      vec3 n = normalize(vn);
+      float c = min(1.0, abs(dot(n, plan > 0.5 ? sun : normalize(eye - vw))));
+      float th = film(vw.xy) * abs(n.z) * (1.0 + graze * (1.0 - c) * (1.0 - c) + rimk * pow(1.0 - c, 16.0));
+      float dist = distance(eye, vw);
+      if (plan < 0.5) {
+        th *= 1.0 - smoothstep(73.0, 135.0, dist);
+        th *= mix(0.58, 1.0, smoothstep(0.0, 0.12, c));
+      }
+      gl_FragColor = vec4(th, 0.0, 0.0, th * dist); }` });
+const veinMat = new THREE.ShaderMaterial({ ...add, uniforms: U, side: THREE.DoubleSide, blendEquation: THREE.MaxEquation,
+  vertexShader: `attribute vec3 pa, pb; attribute vec2 rr; uniform vec3 eye, sun; uniform float r0, exts, zs, plan; varying vec2 vl, vrr; varying float vlen, along; varying vec3 vw;
+    void main() { vec3 a = vec3(pa.xy, pa.z * zs), b = vec3(pb.xy, pb.z * zs), ax = normalize(b - a); float len = distance(a, b), r = max(rr.x, rr.y) * r0, s = position.x * (len + 2.0 * r) - r; vec3 p = a + ax * s;
+      vec3 side = cross(ax, plan > 0.5 ? sun : normalize(eye - p));
+      along = 1.0 / max(0.25, length(side));
+      vec3 wp = p + normalize(side) * position.y * r; vl = vec2(s, position.y * r); vrr = rr * r0; vlen = len; ${PROJ} }`,
+  fragmentShader: `varying vec2 vl, vrr; varying float vlen, along; varying vec3 vw; void main() { float vr = mix(vrr.x, vrr.y, clamp(vl.x / vlen, 0.0, 1.0)), ds = vl.x < 0.0 ? vl.x : max(0.0, vl.x - vlen), q = (ds * ds + vl.y * vl.y) / (vr * vr); if (q >= 1.0) discard;
+      gl_FragColor = vec4(0.0, 2.0 * vr * along * sqrt(1.0 - q), 2.0 * vr * along * sqrt(max(0.0, 0.6084 - q)), 0.0); }` });
+const ends = new Float32Array(nE * 4); for (let e = 0; e < nE; e++) ends.set([BX[EA[e]], BY[EA[e]], BX[EB[e]], BY[EB[e]]], 4 * e);
+function bodyScene() {   // one body: its plan marks, its net of tubes, its sheet, its vessels
+  const val = new Float32Array(nF * 2), marks = quad(SPLAT, { ctr: [ctr, 2], val: [val, 2] }, nF), net = new THREE.Scene(), inSheet = new Float32Array(nE), tubes = quad(STRIP, { ab: [ends, 4], rad: [inSheet, 1], current: [new Float32Array(nE), 1] }, nE), veins = quad(STRIP, { pa: [new Float32Array(nE * 3), 3], pb: [new Float32Array(nE * 3), 3], rr: [new Float32Array(nE * 2), 2] });
+  const plan = new THREE.Scene(), air = new THREE.Scene(); plan.add(mesh(marks, splatMat)); net.add(mesh(tubes, netMat)); air.add(mesh(sheetGeo, sheetMat), mesh(veins, veinMat)); return { val, marks, inSheet, tubes, veins, plan, net, air };
+}
+const mine = bodyScene(), twin = bodyScene(), nodeFilm = new Float32Array(nV);
+function dress(b, r) {   // tube radii -> the sheet's faces and the vessels. A tube is drawn as a vessel by what it has over the sheet round its two ends.
+  nodeFilm.fill(0);
+  for (let f = 0, i = 0; f < nF; f++, i += 6) { const m = Math.min(r[F[i + 3]], r[F[i + 4]], r[F[i + 5]]), al = sm(0.07, 0.11, m), ma = m * al; b.val[2 * f] = m * m * al; b.val[2 * f + 1] = al; for (let j = 0; j < 3; j++) if (ma > nodeFilm[F[i + j]]) nodeFilm[F[i + j]] = ma; }
+  const { pa, pb, rr } = b.veins.attributes; let n = 0;
+  for (let e = 0; e < nE; e++) {
+    const p = EA[e], q = EB[e], emb = Math.max(nodeFilm[p], nodeFilm[q]);
+    b.inSheet[e] = Math.min(r[e], emb);
+    const ve = (r[e] - emb) * sm(0.26, 0.42, r[e]);
+    if (ve < 0.09) continue;
+    pa.setXYZ(n, BX[p], BY[p], z0[p]);
+    pb.setXYZ(n, BX[q], BY[q], z0[q]);
+    rr.setXY(n++, ve, ve);
+  }
+  b.veins.instanceCount = n; pa.needsUpdate = pb.needsUpdate = rr.needsUpdate = b.marks.attributes.val.needsUpdate = b.tubes.attributes.rad.needsUpdate = true;
+}
+
+// ---- on the ground: the land, the roads that were built (graphite), a pale flake at each place
+{ const g = new THREE.ShapeGeometry(land.counties.map(c => new THREE.Shape(Array.from({ length: c.ring.length / 2 }, (_, i) => new THREE.Vector2(c.ring[2 * i], c.ring[2 * i + 1])))));
+  const s = new THREE.Scene(); s.add(mesh(g, new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide, depthTest: false, vertexShader: 'uniform float ext; void main() { gl_Position = vec4(position.xy / ext, 0.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }' })));
+  renderer.setRenderTarget(rtL); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(s, dummy); }
+const ground = new THREE.Scene();
+{ const p = [], w = []; for (const g of land.roads) { const a = g.cls === 'freeway' ? 1 : g.cls === 'arterial' ? 0.7 : g.cls === 'collector' ? 0.5 : 0.34; for (const l of g.lines) for (let i = 2, x = l[0], y = l[1]; i < l.length; i += 2) { p.push(x / 100, y / 100, 0, (x += l[i]) / 100, (y += l[i + 1]) / 100, 0); w.push(a, a); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('wt', new THREE.Float32BufferAttribute(w, 1));
+  const roads = new THREE.LineSegments(g, new THREE.ShaderMaterial({ ...add, vertexShader: 'attribute float wt; varying float va; void main() { va = wt; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }', fragmentShader: 'varying float va; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, va); }' })); roads.frustumCulled = false;
+  const ms = land.places.map(q => q.mass), lo = Math.min(...ms), hi = Math.max(...ms), fl = new Float32Array(land.places.length * 3); land.places.forEach((q, i) => fl.set([BX[body.foods[i]], BY[body.foods[i]], 1 + 0.35 * (q.mass - lo) / (hi - lo)], 3 * i));   // flakes 2 to 2.7 km across, by weight
+  ground.add(roads, mesh(quad(SPLAT, { fl: [fl, 3] }, land.places.length), new THREE.ShaderMaterial({ ...add, vertexShader: 'attribute vec3 fl; varying vec2 vq; void main() { vq = position.xy; gl_Position = projectionMatrix * viewMatrix * vec4(fl.xy + position.xy * fl.z, 0.0, 1.0); }', fragmentShader: 'varying vec2 vq; void main() { float d = length(vq); gl_FragColor = vec4(0.6 * (1.0 - smoothstep(0.55, 1.0, d)), 0.0, 0.0, 0.0); }' }))); }
+
+// ---- one composite pass: sky, ground, water, the twin in the water, the body. Absorption only: nothing glows, and the sun is the one source.
+const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+const C = { ...U, invVP: { value: new THREE.Matrix4() }, tA: { value: rtA.texture }, tB: { value: rtB.texture }, tS: { value: rtS.texture }, tR: { value: rtR.texture }, tL: { value: rtL.texture },
+  kf: { value: 10.5 }, kv: { value: 1.4 }, KT: { value: new THREE.Vector3(0.287, 0.505, 1) },
+  expo: { value: 1 }, sunE: { value: 1.3 }, haze: { value: 520 }, skyh: { value: 0.81 }, skyz: { value: 1 },
+  glow: { value: 2.25 }, l12: { value: 1.85 }, l110: { value: 6.4 } };
+const comp = mesh(tri, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: C,
+  vertexShader: 'varying vec2 vp; void main() { vp = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform mat4 invVP; uniform vec3 eye, sun, KT; uniform sampler2D tA, tB, tS, tR, tL; uniform float kf, kv, ext, exts, f0, fp, mg, expo, sunE, haze, time, skyh, skyz, glow, l12, l110; varying vec2 vp;
+    ${GRAIN}
+    const vec3 KW = vec3(0.42, 0.72, 1.25);
+    vec3 sky(vec3 d) {
+      float e = max(d.z, 0.0), s = clamp(dot(d, sun), 0.0, 1.0);
+      float a = max(dot(normalize(d.xy + 1e-6), normalize(sun.xy)), 0.0);
+      vec3 light = mix(vec3(0.095, 0.16, 0.24) * skyh, vec3(0.012, 0.022, 0.048) * skyz, sqrt(e));
+      light += vec3(1.0, 0.84, 0.55) * (0.06 + glow * pow(a, 9.0)) * exp(-e * 6.0);
+      light += vec3(1.0, 0.81, 0.44) * (l110 * pow(s, 75.0) + l12 * pow(s, 8.0));
+      return light + vec3(1.0, 0.96, 0.89) * (1500.0 * smoothstep(0.99976, 0.99981, s) + 16.0 * pow(s, 620.0));
+    }
+    vec4 skin(sampler2D tex, vec2 uv) {
+      vec4 t = textureLod(tex, uv, 0.25);
+      // Resolve the finite thickness of the membrane where it folds back across the line of sight.
+      vec2 p = 2.4 / vec2(textureSize(tex, 0));
+      vec2 fold = (textureLod(tex, uv + p, 1.55).ra + textureLod(tex, uv - p, 1.55).ra
+                 + textureLod(tex, uv + vec2(p.x,-p.y), 1.55).ra + textureLod(tex, uv - vec2(p.x,-p.y), 1.55).ra) * 0.25;
+      t.ra = mix(t.ra, fold, 0.88 * smoothstep(0.045, 0.34, abs(t.r - fold.x)) * smoothstep(0.05, 0.55, fold.x));
+      return t;
+    }
+    vec3 spent(vec4 t) {
+      return exp(-(kf * KT * t.r + kv * (KT * 0.3 * t.b + KW * 0.9 * (t.g - t.b))));
+    }
+    vec3 air(vec3 c, vec3 hz, vec4 t) {
+      float dist = t.a / max(t.r, 1e-4);
+      return mix(c, hz * vec3(0.13, 0.065, 0.03), (1.0 - exp(-dist / haze)) * (1.0 - exp(-kf * t.r)));
+    }
+    void main() {
+      vec2 uv = vp * 0.5 + 0.5;
+      vec4 a = invVP * vec4(vp, -1.0, 1.0), b = invVP * vec4(vp, 1.0, 1.0);
+      vec3 d = normalize(b.xyz / b.w - a.xyz / a.w);
+      vec3 hz = sky(normalize(vec3(d.xy + 1e-6, 0.0))), col;
+      if (d.z >= 0.0) col = sky(d);
+      else {
+        float t = eye.z / -d.z;
+        vec3 p = eye + d * t;
+        vec2 gu = p.xy / (2.0 * ext) + 0.5, gs = p.xy / (2.0 * exts) + 0.5;
+        vec4 marks = texture2D(tR, uv);
+        vec3 sunbeam = sunE * spent(texture2D(tS, gs) * step(abs(gs.x - 0.5), 0.5) * step(abs(gs.y - 0.5), 0.5));
+        vec3 light = sunbeam + vec3(0.008, 0.018, 0.024);
+        float land = texture2D(tL, gu).r * step(abs(gu.x - 0.5), 0.5) * step(abs(gu.y - 0.5), 0.5);
+        vec3 g = mix(vec3(0.01, 0.038, 0.052), vec3(0.09, 0.19, 0.24), land) * light * (1.0 - 0.8 * marks.a * exp(-t / 45.0));
+        g = mix(g, vec3(0.029, 0.22, 0.68) * (light + 0.12), marks.g);
+        // Short facets break the reflected light. The image stays sharp where the sky meets its twin.
+        vec2 w = vec2(dot(p.xy, normalize(sun.yx)*vec2(1,-1)), dot(p.xy, normalize(sun.xy)));
+        vec2 u = w * vec2(5.2, 22.0);
+        float slope = noiseAt(u + vec2(0.0, time * 0.65)) + 0.57 * noiseAt(u * 2.4 - time)
+                    + 0.35 * noiseAt(u * 6.1 + time * 1.8);
+        float broad = noiseAt(u * 0.27 + time * 0.24);
+        float v = smoothstep(0.018, 0.33, -d.z);
+        vec2 drift = vec2(0.003 * broad, (0.032 * slope + 0.016 * broad)) * (v + 0.075);
+        vec4 tw = skin(tB, uv + drift);
+        vec3 m = air(sky(vec3(d.xy, -d.z)) * spent(tw), hz, tw);
+        float mirror = clamp(f0 + (1.0 - f0) * pow(1.0 + d.z, fp), 0.0, 1.0);
+        col = mix(g, m * mix(vec3(0.84, 0.91, 0.96), vec3(0.12, 0.18, 0.30), v), mirror);
+        col *= 1.0 + slope * 0.54 * v;
+        // Only facets facing the same sun contribute to its broken path on the water.
+        vec3 h = normalize(sun - d);
+        float across = dot(h.xy, normalize(sun.yx)*vec2(1,-1));
+        float along = dot(h.xy, normalize(sun.xy));
+        vec2 facet = vec2(across - broad * 0.17, along - slope * 0.46);
+        col += sunbeam * 90.0 * exp(-dot(facet,facet) * 970.0) * smoothstep(0.02, 0.10, -d.z);
+        col = mix(col, vec3(0.86, 0.80, 0.66) * light, marks.r);
+        col = mix(hz, col, exp(-max(t - 140.0, 0.0) / haze));
+      }
+      vec4 tb = skin(tA, uv);
+      col = air(col * spent(tb), hz, tb);
+      col *= expo;
+      col = clamp(col * (2.51 * col + 0.03) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
+      gl_FragColor = vec4(pow(col, vec3(1.0 / 2.2)) + (hash(gl_FragCoord.xy) - 0.5) / 190.0, 1.0);
+    }` }));
+const screen = new THREE.Scene(); screen.add(comp);
+
+// ---- drawn last, as lines: a plumb line at each place but the low one (the light finds them near the sun), the owner's plates in blue, the pencil
+const count = land.places.length + land.works.length;
+const top = new THREE.Scene(), feet = new Float32Array(count * 3), plumbGeo = quad(STRIP, { base: [feet, 3] }, count);
+const plumb = zs => mesh(plumbGeo, new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...U, zs: { value: zs } },
+  vertexShader: `attribute vec3 base; uniform vec3 eye; uniform float zs; varying vec3 vw; varying float va, work;
+    void main() {
+      work = step(${land.places.length}.0, float(gl_InstanceID));
+      vec3 p = vec3(base.xy, base.z * position.x * zs);
+      float mn = 0.0006 * distance(eye, p), hw = clamp(0.012, mn, 1.5 * mn);
+      va = min(1.0, 0.014 / mn);
+      p += normalize(cross(vec3(0.0, 0.0, 1.0), eye - p)) * position.y * hw;
+      vw = p;
+      gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+    }`,
+  fragmentShader: `uniform vec3 eye, sun; uniform float zs, f0, fp, mg; varying vec3 vw; varying float va, work;
+    void main() { vec3 v = normalize(vw - eye); float lobe = clamp(1.6 * pow(max(dot(v, vec3(sun.xy, sun.z * zs)), 0.0), 24.0), 0.0, 1.0), al = va * (0.5 + 0.5 * lobe); if (zs < 0.0) al *= clamp((f0 + (1.0 - f0) * pow(1.0 + v.z, fp)) * mg, 0.0, 1.0);
+      vec3 fiber = mix(vec3(0.07, 0.05, 0.035), vec3(1.0, 0.86, 0.60), lobe);
+      gl_FragColor = vec4(mix(fiber, vec3(0.12,0.32,0.68), work), work > 0.0 ? min(0.82, 2.6 * al) : al);
+    }` }));
+{ const p = []; for (const w of land.works) if (w.shape === 'ring') for (let i = 0; i < 96; i++) p.push(w.x + w.d_km / 2 * Math.cos(i / 96 * 2 * Math.PI), w.y + w.d_km / 2 * Math.sin(i / 96 * 2 * Math.PI), 0, w.x + w.d_km / 2 * Math.cos((i + 1) / 96 * 2 * Math.PI), w.y + w.d_km / 2 * Math.sin((i + 1) / 96 * 2 * Math.PI), 0);
+    else { const x0 = w.x - w.w_km / 2, x1 = w.x + w.w_km / 2, y0 = w.y - w.h_km / 2, y1 = w.y + w.h_km / 2; p.push(x0, y0, 0, x1, y0, 0, x1, y0, 0, x1, y1, 0, x1, y1, 0, x0, y1, 0, x0, y1, 0, x0, y0, 0); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const pl = new THREE.LineSegments(g, new THREE.ShaderMaterial({ ...add, vertexShader: 'void main() { gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 0.0); }' })); pl.frustumCulled = false;
+  ground.add(pl); top.add(plumb(1), plumb(-1)); }
+const BLUE = 0xb5d7ff, pencils = [];
+
+// ---- the hand. A drag on the sky draws; a drag on the water moves the eye over the land; the wheel moves the eye toward the point under it; the right button turns it.
+const dir = (x, y) => new THREE.Vector3(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2, 0.5).unproject(cam).sub(eye).normalize();
+function cast(o, d) {   // the first face of the hung sheet a ray meets
+  let best = null;
+  for (let f = 0, i = 0; f < nF; f++, i += 6) { const a = F[i], b = F[i + 1], c = F[i + 2], ax = BX[a], ay = BY[a], az = z0[a], e1x = BX[b] - ax, e1y = BY[b] - ay, e1z = z0[b] - az, e2x = BX[c] - ax, e2y = BY[c] - ay, e2z = z0[c] - az;
+    const px = d.y * e2z - d.z * e2y, py = d.z * e2x - d.x * e2z, pz = d.x * e2y - d.y * e2x, det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-9) continue;
+    const tx = o.x - ax, ty = o.y - ay, tz = o.z - az, u = (tx * px + ty * py + tz * pz) / det; if (u < 0 || u > 1) continue;
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (d.x * qx + d.y * qy + d.z * qz) / det; if (v < 0 || u + v > 1) continue;
+    const t = (e2x * qx + e2y * qy + e2z * qz) / det; if (t > 0.05 && (!best || t < best.t)) best = { t, f, u, v }; }
+  return best;
+}
+const under = (x, y) => { const d = dir(x, y), s = cast(eye, d), tw = d.z < 0 ? eye.z / -d.z : Infinity; return s && s.t < tw ? { sky: s, at: eye.clone().addScaledVector(d, s.t) } : tw < 2000 ? { at: eye.clone().addScaledVector(d, tw) } : {}; };
+const up = new THREE.Vector3(0,0,1);
+const works = land.works.map(w => {
+  // The two Apopka studies share a plate. Hang their threads on either side of its centre.
+  const x = w.x + (w.no === '03' ? -1 : w.no === '04' ? 1 : 0);
+  const hit = cast(new THREE.Vector3(x,w.y,-1), up);
+  return { x, y: w.y, ...hit };
+});
+const worker = new Worker('worker.js', { type: 'module' }); let busy = 0, step = 10, began = 0, drag = null, lastStroke = 0, idle = performance.now();
+worker.postMessage({ world: { X: BX, Y: BY, A: EA, B: EB, foods: body.foods, mass: body.mass, rule: body.rule, zs: body.zs }, start: first.rT });
+worker.onmessage = ({ data: m }) => {
+  for (const b of [mine, twin]) {
+    const current = b.tubes.attributes.current;
+    current.array.set(m.initial || (b === mine ? m.flow : m.flowT));
+    current.needsUpdate = true;
+  }
+  if (m.initial) return;
+  busy--; step = m.step; tR = m.r; tRT = m.rT; tH = m.H;
+};
+worker.onerror = e => console.error('the rule stopped: ' + e.message);
+function drawTo(hit) {   // one more point of a line on the sky: thicken every tube within 3 km of the new piece, once for each stroke, here and in the rule
+  const s = drag;
+  const joined = s.last && s.last.distanceTo(hit.at) <= 15;
+  const { x: px, y: py } = joined ? s.last : hit.at;
+  if (joined && s.where.length < 4096) {
+    s.where.push(s.prev, hit.sky);
+    s.line.geometry.setDrawRange(0, s.where.length);
+  }
+  s.last = hit.at; s.prev = hit.sky;
+  const fresh = tubesNear(body, px, py, hit.at.x, hit.at.y).filter(e => !s.seen.has(e)); if (!fresh.length) return;
+  for (const e of fresh) { s.seen.add(e); R[e] = touched(body.rule, tR[e] ** 4) ** 0.25; }
+  dress(mine, R);
+}
+const cv = renderer.domElement;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  if (!e.isPrimary) return;
+  idle = performance.now(); cv.setPointerCapture(e.pointerId); const h = under(e.clientX, e.clientY);
+  if (e.button === 2 || e.shiftKey) drag = { turn: [e.clientX, e.clientY] };
+  else if ((h.sky || !h.at) && step < 300) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4096 * 3), 3)); g.setDrawRange(0, 0);
+    drag = { seen: new Set(), where: [], born: performance.now(), line: new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: BLUE, transparent: true, depthTest: false })) }; drag.line.frustumCulled = false; top.add(drag.line); pencils.push(drag); if (h.sky) drawTo(h); }
+  else if (h.at && !h.sky) drag = { hold: h.at }; });
+cv.addEventListener('pointermove', e => { if (!e.isPrimary) return; idle = performance.now(); if (!drag) return; const h = under(e.clientX, e.clientY);
+  if (drag.turn) { view.yaw += (e.clientX - drag.turn[0]) * 0.0022; view.pitch = Math.max(-1.2, Math.min(1.4, view.pitch + (e.clientY - drag.turn[1]) * 0.0022)); drag.turn = [e.clientX, e.clientY]; }
+  else if (drag.seen) { if (h.sky) drawTo(h); else drag.last = null; }
+  else { const d = dir(e.clientX, e.clientY); if (d.z < -0.01) { const t = eye.z / -d.z; eye.x += drag.hold.x - (eye.x + d.x * t); eye.y += drag.hold.y - (eye.y + d.y * t); } } });
+function release(e) {
+  if (!e.isPrimary) return;
+  idle = performance.now();
+  if (drag?.seen?.size) {
+    busy++; worker.postMessage({ tubes: [...drag.seen] });
+    lastStroke = drag.born = idle;
+    began ||= idle;
+  }
+  drag = null;
+}
+cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', release);
+cv.addEventListener('wheel', e => { e.preventDefault(); idle = performance.now(); if (drag) return; const h = under(e.clientX, e.clientY); if (!h.at) return; eye.lerp(h.at, e.deltaY < 0 ? 0.12 : -0.12); }, { passive: false });
+
+const sayEl = document.getElementById('say'); let said = '';
+const say = s => { if (s === said) return; said = s; sayEl.style.opacity = 0; setTimeout(() => { sayEl.textContent = said; sayEl.style.opacity = said ? 1 : 0; }, 200); };
+function size() { const w = innerWidth, h = innerHeight, pr = renderer.getPixelRatio(); renderer.setSize(w, h); for (const t of [rtA, rtB, rtR]) t.setSize(Math.round(w * pr), Math.round(h * pr)); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+addEventListener('resize', size); size();
+
+// the body's own clock (CONCEPT.md part 3): held at step 10 until the first stroke or for 15 s, then 10 to 34 in 30 s, 34 to 84 in 24 s, 84 to 300 in 20 s
+const stepAt = s => s < 30 ? 10 + s * 0.8 : s < 54 ? 34 + (s - 30) * 50 / 24 : 84 + (s - 54) * 10.8;
+const into = (target, scene, camera) => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera); };
+let last = performance.now(), t00 = last; hang(); dress(mine, R); dress(twin, RT);
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000), t = (now - t00) / 1000; last = now; U.time.value = t;
+  if (!began && !drag && now - idle > 15000) began = now;
+  if (began && drag?.seen) began += dt * 1000;
+  if (began && !drag?.seen && !busy && step < Math.min(300, Math.floor(stepAt((now - began) / 1000)))) {
+    busy++; worker.postMessage({ step: 1 });
+  }
+  if (drag?.seen) say('');
+  else if (step >= 300) say('It has set.');
+  else if (step >= 40) say('');
+  else if (step >= 34) say('It keeps lines that join two places.');
+  else if (lastStroke) say(now - lastStroke > 2000 ? 'It is still soft. Draw again.' : '');
+  else if (t > 6) say('It is still soft. Draw on it.');
+  if (began && !drag?.seen) {
+    const k = 1 - Math.exp(-dt / 0.35);
+    for (let e = 0; e < nE; e++) { R[e] += (tR[e] - R[e]) * k; RT[e] += (tRT[e] - RT[e]) * k; }
+    for (let v = 0; v < nV; v++) Hh[v] += (tH[v] - Hh[v]) * k;
+    hang(); dress(mine, R); dress(twin, RT);
+  }
+  const roof = cast(new THREE.Vector3(eye.x, eye.y, -1), up);
+  eye.z = Math.max(0.16, Math.min(eye.z, 8, roof ? 0.8 * (roof.t - 1) : 8));
+  body.foods.forEach((f, i) => feet.set([BX[f], BY[f], z0[f]], 3 * i));
+  works.forEach(({x,y,f,u,v}, i) => {
+    const j = 6*f;
+    feet.set([x, y, (1-u-v)*z0[F[j]] + u*z0[F[j+1]] + v*z0[F[j+2]]], 3*(i+body.foods.length));
+  });
+  plumbGeo.attributes.base.needsUpdate = true;
+  for (let k = pencils.length - 1; k >= 0; k--) {
+    const s = pencils[k], age = (now - s.born) / 10000;
+    if (s !== drag && age >= 1) {
+      top.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); pencils.splice(k, 1);
+      continue;
+    }
+    const p = s.line.geometry.attributes.position;
+    s.where.forEach(({f,u,v}, i) => {
+      const j = 6*f, a = F[j], b = F[j+1], c = F[j+2], w = 1-u-v;
+      p.setXYZ(i, w*BX[a] + u*BX[b] + v*BX[c], w*BY[a] + u*BY[b] + v*BY[c], w*z0[a] + u*z0[b] + v*z0[c]);
+    });
+    p.needsUpdate = true;
+    s.line.material.opacity = s === drag ? 1 : Math.sqrt(1-age);
+  }
+
+  cam.position.copy(eye); cam.lookAt(eye.x + Math.sin(view.yaw) * Math.cos(view.pitch), eye.y + Math.cos(view.yaw) * Math.cos(view.pitch), eye.z + Math.sin(view.pitch)); cam.updateMatrixWorld();
+  C.invVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).invert();
+  into(rtPb, mine.plan, dummy); into(rtPt, twin.plan, dummy); renderer.setRenderTarget(rtN); renderer.setClearColor(0x000000, 0); renderer.clear(); U.who.value.set(1, 0); renderer.render(mine.net, dummy); U.who.value.set(0, 1); renderer.render(twin.net, dummy);
+  U.tP.value = rtPb.texture; U.who.value.set(1, 0); U.zs.value = 1; U.plan.value = 1; into(rtS, mine.air, dummy);   // along the sun: the light that reaches the ground
+  U.plan.value = 0; into(rtA, mine.air, cam);                                                 // from the eye
+  U.tP.value = drag?.hold ? rtPb.texture : rtPt.texture;
+  U.who.value.set(drag?.hold ? 1 : 0, drag?.hold ? 0 : 1);
+  U.zs.value = -1; into(rtB, drag?.hold ? mine.air : twin.air, cam);
+  into(rtR, ground, cam);
+  renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(screen, dummy); renderer.render(top, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</html>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav>

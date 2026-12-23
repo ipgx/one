@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="../../assets/favicon.svg">
+<title>Grown once, over water · Parag Gupta</title>
+<!-- Option A · Look 3 · the soft sky. ?selftest checks the browser solver against ../data/. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #e6e1cf; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: crosshair; }
+  body { font: 400 15px/1.39 Overpass, Bahnschrift, "DIN Alternate", Arial, sans-serif; color: #10243b; }
+  #who, #say, #key { position:fixed; bottom:25px; }
+  #who { left:32px; pointer-events:none; }
+  body::before { content:''; position:fixed; inset:auto 0 0; height:15vh; background:linear-gradient(transparent,rgba(245,248,242,.98)); pointer-events:none; }
+  #who strong { font-weight:600; }
+  #key { right:32px; }
+  button, a { color:inherit; text-decoration:none; font:inherit; }
+  button { border:none; padding:0; margin-right:22px; cursor:pointer; background:none; }
+  button:hover, a:hover { text-decoration:underline; text-underline-offset:4px; }
+  #say { left:0; right:0; text-align:center; font-size:19px; pointer-events:none; opacity:0; transition:opacity .2s; }
+  #note { position:fixed; right:32px; bottom:62px; background:#fffcf3; padding:14px; max-width:30em; }
+</style>
+<canvas id="c" aria-label="Drag across the hanging sky. Hold the water to see your line reflected. Scroll to travel."></canvas>
+<div id="who"><strong>Parag Gupta, PTP, RSP1</strong><br>Travel demand modeler and transportation planner</div>
+<div id="key"><button id="travel">Kennedy Boulevard</button><button id="info" aria-controls="note" aria-expanded="false">Key</button><a href="../../plain.html">Plain</a></div>
+<div id="say" aria-live="polite"></div>
+<div id="note" hidden>Scroll toward Kennedy Boulevard. Drag across the sky. Hold the water to see the reflection.<br><br>My study spans 6.4 by 1.6 km. The footprints are real. I drew the relief, the folds, the swell, a fixed sun and a stronger mirror.<br><br>Pressure sets the height. I show it at half scale, rounding the tip inside one mesh cell. The water holds the one that grew without you.</div>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+const Q = new URLSearchParams(location.search);
+const [land, body] = await Promise.all(['land.json', 'body.json'].map(f => fetch('../data/' + f).then(r => r.json())));
+const X = body.X, Y = body.Y, A = body.A, B = body.B, F = body.faces, nV = X.length, nE = A.length, foods = body.foods, K = foods.length, sink = foods[0], R = body.rule;
+
+// ---- the rule, running here: copied from _scratch/concept-mathematician/world.mjs grow() and _scratch/research-4/direct.mjs skyline(), whose files import Node ----
+const L = Float64Array.from(A, (a, e) => Math.hypot(X[a] - X[B[e]], Y[a] - Y[B[e]]));
+const sk = (() => { const n = nV - 1, first = new Int32Array(n).map((_, i) => i);   // envelope Cholesky of the grounded Laplacian; the last node is the ground
+  for (let e = 0; e < nE; e++) { const a = A[e], b = B[e]; if (a < n && b < n) { if (a > b) { if (b < first[a]) first[a] = b; } else if (a < first[b]) first[b] = a; } }
+  const off = new Int32Array(n + 1); for (let i = 0; i < n; i++) off[i + 1] = off[i] + (i - first[i] + 1);
+  const Lf = new Float64Array(off[n]), y = new Float64Array(n), at = (i, j) => off[i] + (j - first[i]);
+  return {
+    factor(c) { Lf.fill(0);
+      for (let e = 0; e < nE; e++) { let a = A[e], b = B[e]; const w = c[e]; if (a < n) Lf[at(a, a)] += w; if (b < n) Lf[at(b, b)] += w; if (a < n && b < n) { if (a < b) { const t = a; a = b; b = t; } Lf[at(a, b)] -= w; } }
+      for (let i = 0; i < n; i++) { const fi = first[i], oi = off[i] - fi; let d = Lf[oi + i];
+        for (let j = fi; j < i; j++) { const fj = first[j], oj = off[j] - fj; let s = Lf[oi + j]; for (let k = fi > fj ? fi : fj; k < j; k++) s -= Lf[oi + k] * Lf[oj + k]; s /= Lf[oj + j]; Lf[oi + j] = s; d -= s * s; }
+        if (!(d > 0)) throw new Error('not positive definite at row ' + i); Lf[oi + i] = Math.sqrt(d); } },
+    solve(b, x) { for (let i = 0; i < n; i++) { const fi = first[i], oi = off[i] - fi; let s = b[i]; for (let k = fi; k < i; k++) s -= Lf[oi + k] * y[k]; y[i] = s / Lf[oi + i]; }
+      for (let i = n - 1; i >= 0; i--) { const fi = first[i], oi = off[i] - fi, v = y[i] / Lf[oi + i]; x[i] = v; for (let k = fi; k < i; k++) y[k] -= Lf[oi + k] * v; }
+      x[n] = 0; } }; })();
+const pairs = []; { let s = 0; for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) { const w = body.mass[a] * body.mass[b] / Math.hypot(X[foods[a]] - X[foods[b]], Y[foods[a]] - Y[foods[b]]) ** R.gravity_beta; pairs.push([a, b, w]); s += w; } for (const p of pairs) p[2] /= s; }
+const W0 = new Float64Array(K); for (const [a, b, w] of pairs) if (!a) W0[b] = w;   // the trips bound for the place where the sky comes down
+W0[0] = -W0.reduce((a, b) => a + b);
+const cc = new Float64Array(nE), rhs = new Float64Array(nV), xx = new Float64Array(nV);
+const newBody = D => ({ D: Float64Array.from(D), S: new Float64Array(nE), U: Array.from({ length: K }, () => new Float64Array(nE)), h: new Float64Array(nV), stale: 1 });
+function solve(b) {   // the pressures for the tubes as they are; where the body hangs is one sum over them, in km before the ceiling
+  for (let e = 0; e < nE; e++) cc[e] = b.D[e] / L[e];
+  sk.factor(cc); b.h.fill(0);
+  for (let k = 0; k < K; k++) { rhs.fill(0); rhs[foods[k]] = 1; sk.solve(rhs, xx); const u = b.U[k], w = W0[k];
+    for (let e = 0; e < nE; e++) u[e] = cc[e] * (xx[A[e]] - xx[B[e]]);
+    for (let v = 0; v < nV; v++) b.h[v] += w * xx[v]; }
+  const o = b.h[sink]; for (let v = 0; v < nV; v++) b.h[v] = (b.h[v] - o) * body.zs; b.stale = 0;
+  b.S.fill(0);
+  for (const [i, j, w] of pairs) { if (w < 1e-7) continue; const ua = b.U[i], ub = b.U[j]; for (let e = 0; e < nE; e++) { const q = ua[e] - ub[e]; b.S[e] += w * q * q; } }
+}
+function grow(b) {
+  if (b.stale) solve(b);
+  for (let e = 0; e < nE; e++) { const xm = Math.pow(R.strength * R.strength * b.S[e], R.mu / 2); b.D[e] = Math.max(R.floor, (b.D[e] + R.dt * xm / (1 + xm / R.ceiling)) / (1 + R.dt)); }
+  solve(b);
+}
+const MX = Float64Array.from(A, (a, e) => (X[a] + X[B[e]]) / 2), MY = Float64Array.from(A, (a, e) => (Y[a] + Y[B[e]]) / 2);
+const dseg = (px, py, ax, ay, bx, by) => { const vx = bx - ax, vy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(px - ax - t * vx, py - ay - t * vy); };
+function touch(b, ax, ay, bx, by, done) {   // the hand above the water: thirty times, within 3 km, never past 0.95, once a stroke
+  for (let e = 0; e < nE; e++) if (!done[e] && dseg(MX[e], MY[e], ax, ay, bx, by) < R.stroke_within_km) { done[e] = 1; b.D[e] = Math.min(R.stroke_top, b.D[e] * R.stroke_times + 0.02); b.stale = 1; }
+}
+const hang = h => 100 * (1 - Math.exp(-Math.max(h, 0) / 200));   // km above the water
+const D10 = Float64Array.from(body.snaps[10].rT, r => (r / 100) ** 4);
+
+if (Q.has('selftest')) {   // the copied rule against the data keeper's states
+  const b = newBody(D10), dev = (a, f) => { let m = 0, s = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(f(i) - a[i]); s += d; if (d > m) m = d; } return [s / a.length, m]; };
+  solve(b); const [hm, hx] = dev(body.snaps[10].HT, v => b.h[v]);
+  const t = newBody(D10), done = new Uint8Array(nE), s0 = body.strokes[0]; touch(t, s0[0][0], s0[0][1], s0[1][0], s0[1][1], done); solve(t);
+  const n1 = done.reduce((a, c) => a + c), [sm_, sx] = dev(body.snaps[10].H, v => t.h[v]);
+  const t0 = performance.now(); for (let i = 0; i < 6; i++) grow(b); const ms = (performance.now() - t0) / 6;
+  const [rm, rx] = dev(body.snaps[16].rT, e => 100 * b.D[e] ** 0.25);
+  const ok = hx < 0.6 && Math.abs(n1 - 155) < 2 && sx < 1 && rm < 0.6;   // the data is rounded: one tube on the 3 km line may fall either side
+  console[ok ? 'log' : 'error'](`selftest ${ok ? 'passes' : 'FAILS'}: heights at step 10 differ from HT by ${hm.toFixed(3)} km on average, ${hx.toFixed(2)} at most; the first rehearsed line raises ${n1} tubes (155) and its heights differ from H by ${sm_.toFixed(3)}, ${sx.toFixed(2)} km; six steps on, radius differs from step 16 by ${rm.toFixed(2)} on average, ${rx.toFixed(1)} at most (of 100); one step ${ms.toFixed(1)} ms`);
+  document.getElementById('note').textContent = 'selftest: see the console';
+}
+
+// ---- the state that is drawn ----
+let me = newBody(D10), twin = me, step = 10, nextTick = 0, idleAt = 0, cur = null, firstEnd = 0;
+const strokes = [];
+solve(me);
+const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const edgeFaces = new Uint8Array(nE), cnt = new Float32Array(nV);
+for (let i = 0; i < F.length; i += 6) { edgeFaces[F[i + 3]]++; edgeFaces[F[i + 4]]++; edgeFaces[F[i + 5]]++; cnt[F[i]]++; cnt[F[i + 1]]++; cnt[F[i + 2]]++; }
+const edge = new Float32Array(nV).fill(3); for (let e = 0; e < nE; e++) if (edgeFaces[e] < 2) edge[A[e]] = edge[B[e]] = 0;
+for (let i = 0; i < 3; i++) for (let e = 0; e < nE; e++) { const a = A[e], b = B[e]; if (edge[a] > edge[b] + 1) edge[a] = edge[b] + 1; else if (edge[b] > edge[a] + 1) edge[b] = edge[a] + 1; }
+for (let v = 0; v < nV; v++) edge[v] = sm(0, 3, edge[v]);   // the sheet thins to nothing at the land's edge, over three cells
+const emb = new Float32Array(nE), vein = new Float32Array(nV);
+function film(D, out) {   // tissue per unit area goes as a tube's cross-section (the director's drawing of the sheet); a tube is a vein by what it has over the sheet it lies in
+  out.fill(0); emb.fill(0); vein.fill(0);
+  for (let i = 0; i < F.length; i += 6) { const m = Math.sqrt(Math.sqrt(Math.min(D[F[i + 3]], D[F[i + 4]], D[F[i + 5]]))), al = sm(0.07, 0.11, m), f = (0.10 + m * m) * al;
+    for (let j = 0; j < 3; j++) { out[F[i + j]] += f; if (m * al > emb[F[i + 3 + j]]) emb[F[i + 3 + j]] = m * al; } }
+  for (let e = 0; e < nE; e++) { const r = Math.sqrt(Math.sqrt(D[e])), ve = (r - emb[e]) * sm(0.26, 0.42, r), w = ve * ve; if (w > vein[A[e]]) vein[A[e]] = w; if (w > vein[B[e]]) vein[B[e]] = w; }
+  for (let v = 0; v < nV; v++) out[v] = (out[v] / cnt[v] + vein[v]) * edge[v];
+}
+const zG = Float32Array.from(body.snaps[10].HT, hang), zS = Float32Array.from(zG), fG = new Float32Array(nV), fTG = new Float32Array(nV); film(me.D, fG); fTG.set(fG);
+const fS = Float32Array.from(fG), fTS = Float32Array.from(fG);
+
+// Interpolate pressure in log radius near Orlando. Keep each measured node and split shared edges once.
+const ox = X[sink], oy = Y[sink], radius = (x, y) => Math.hypot(x - ox, y - oy);
+const logR = (x,y) => Math.log1p(radius(x,y)/.52);
+const nodes = X.map((x, i) => ({x, y:Y[i], lr:logR(x,Y[i])})), cuts = new Map(), triangles = [];
+function split(a,b,c) {
+  let longest = 0, edge;
+  for (let i = 0; i < 3; i++) {
+    const p = nodes[a], q = nodes[b], x = (p.x+q.x)/2, y = (p.y+q.y)/2;
+    const length = Math.hypot(p.x-q.x,p.y-q.y);
+    if (length > longest && length > Math.min(3.3, .07 + radius(x,y) * .073)) {
+      longest = length; edge = [a,b,c,x,y];
+    }
+    [a,b,c] = [b,c,a];
+  }
+  if (!edge) { triangles.push(a,b,c); return; }
+  const [u,v,w,x,y] = edge, key = Math.min(u,v) * 100000 + Math.max(u,v);
+  if (!cuts.has(key)) { cuts.set(key,nodes.length); nodes.push({x,y,lr:logR(x,y)}); }
+  const m = cuts.get(key);
+  split(u,m,w); split(m,v,w);
+}
+for (let f = 0; f < F.length; f += 6) {
+  const a = F[f], b = F[f+1], c = F[f+2];
+  if ((X[b]-X[a])*(Y[c]-Y[a]) > (X[c]-X[a])*(Y[b]-Y[a])) split(a,b,c);
+  else split(a,c,b);
+}
+const gs = new THREE.BufferGeometry();
+gs.setIndex(triangles);
+const positions = new THREE.BufferAttribute(new Float32Array(nodes.length * 3), 3);
+const density = new THREE.BufferAttribute(new Float32Array(nodes.length * 2), 2);
+gs.setAttribute('position', positions); gs.setAttribute('density', density);
+const weights = [], offset = [0];
+for (const [i,p] of nodes.entries()) {
+  positions.setXYZ(i,p.x,p.y,0);
+  if (i < nV) weights.push(i,1,1);
+  else {
+    let sum = 0, hsum = 0;
+    for (let j=0; j<nV; j++) {
+      const d2 = (p.x-X[j])**2 + (p.y-Y[j])**2;
+      if (d2 >= 55) continue;
+      const w = (1 - d2/55)**3 / Math.max(.001,d2);
+      weights.push(j, w, j === sink ? 0 : w * p.lr/nodes[j].lr);
+      sum += w;
+      if (j !== sink) hsum += w;
+    }
+    for (let j=offset[i]; j<weights.length; j+=3) { weights[j+1] /= sum; weights[j+2] /= hsum; }
+  }
+  offset.push(weights.length);
+}
+function upload(dt) {
+  const kf = cur ? 1 : 1 - Math.exp(-dt * 15), kz = cur ? 0 : 1 - Math.exp(-dt * 3.6);
+  for (let v = 0; v < nV; v++) {
+    zS[v] += (zG[v]-zS[v])*kz;
+    fS[v] += (fG[v]-fS[v])*kf;
+    fTS[v] += (fTG[v]-fTS[v])*kf;
+  }
+  for (let i=0; i<nodes.length; i++) {
+    let z=0, a=0, b=0;
+    for (let j=offset[i]; j<offset[i+1]; j+=3) {
+      const v = weights[j], w = weights[j+1];
+      z += weights[j+2]*zS[v]; a += w*fS[v]; b += w*fTS[v];
+    }
+    positions.setZ(i,z);
+    density.setXY(i,a,b);
+  }
+  positions.needsUpdate = density.needsUpdate = true;
+  gs.computeVertexNormals();
+}
+
+// ---- the picture: thickness of the body along each ray, then one pass that spends the light (the director's pipeline) ----
+const canvas = document.getElementById('c'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+const az = 145 * Math.PI / 180, el = 30 * Math.PI / 180, sun = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el));
+const EXT = 160, cam = new THREE.PerspectiveCamera(62, 1, 0.02, 4000), dummy = new THREE.Camera(); cam.up.set(0, 0, 1);
+const U = { origin: { value:new THREE.Vector2(ox,oy) }, eye: { value: cam.position }, sun: { value: sun }, ext: { value: EXT }, haze: { value: 195 }, graze: { value: 3.05 },
+  zs: { value: 1 }, plan: { value: 0 }, twin: { value: 0 }, time: { value: 0 }, sw: { value: new THREE.Vector3(.035, 14, 70.6) } };
+const noise = `
+  float hash(vec2 p) {
+    vec3 j = fract(p.xyx*vec3(.1031, .1030, .0973));
+    j += dot(j, j.yzx + 33.33);
+    return fract((j.x+j.y)*j.z);
+  }
+  float noise2(vec2 p) {
+    vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+  }`;
+const sheet = new THREE.Mesh(gs, new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  vertexShader: `attribute vec2 density; uniform vec3 sun; uniform float zs, plan, twin, ext; varying float vf; varying vec3 vw, vn;
+    void main() {
+      vw = position * vec3(1.,1.,zs);
+      vn = normal * vec3(1.,1.,zs);
+      vf = mix(density.x,density.y,twin);
+      gl_Position = plan > 0.5 ? vec4((vw.xy - vw.z * sun.xy / sun.z) / ext, 0.0, 1.0) : projectionMatrix * viewMatrix * vec4(vw, 1.0);
+    }`,
+  fragmentShader: `${noise}
+    uniform vec3 eye, sun, sw; uniform vec2 origin; uniform float haze, graze, plan, time; varying float vf; varying vec3 vw, vn;
+    void main() {
+      vec3 v = plan > 0.5 ? sun : normalize(eye - vw);
+      float c = abs(dot(normalize(vn), v)), hz = plan > 0.5 ? 1.0 : exp(-distance(eye, vw) / haze);
+      float swell = 1.0 + sw.x * sin(dot(vw.xy, vec2(sin(radians(sw.z)),cos(radians(sw.z)))) * 6.2832 / sw.y - time * 3.1416);
+      // Fine folds follow the pressure drop into the sink. Their relief is drawn, the amount of film isn't.
+      vec2 q = vw.xy - origin;
+      float r = length(q), s = log(1.0+r);
+      vec2 radial = q / max(r,.001);
+      vec2 p = radial * (12. + 1.2*s) + vec2(1.4*s, -.61*s) + .135*q;
+      p += 1.55*noise2(p*.6 + s*.24) + .24*noise2(p*1.85 - s*.43 + .02*time);
+      float grain = noise2(p*2.) + .58*noise2(p*6.2) + .32*noise2(p*15.5) + .17*noise2(p*36.5);
+      float ridges = smoothstep(1.25,1.72,grain);
+      float film = noise2(.67*p - vec2(s*2.,s)) + .5*noise2(p*1.6)+ .25*noise2(p*4.3);
+      float seam = 1.-smoothstep(.005,.075,abs(film-.89));
+      float fold = .61 + .29*grain + .35*ridges + .10*seam;
+      float depth = 1. + graze * pow(1.-min(c,1.), 2.65);
+      gl_FragColor = vec4(vf * swell * depth * hz * fold, 0., 0., 1.);
+    }` }));
+sheet.frustumCulled = false; const sheetScene = new THREE.Scene(); sheetScene.add(sheet);
+
+// Move grains within the film along each tube. Only their travel follows the rms flow.
+const tracks = [];
+function trace(a,b,e,t,u) {
+  const m = cuts.get(Math.min(a,b)*100000+Math.max(a,b));
+  if (m===undefined) tracks.push([a,b,e,t]);
+  else { trace(a,m,e,t,(t+u)/2); trace(m,b,e,(t+u)/2,u); }
+}
+for (let e=0;e<nE;e++) trace(A[e],B[e],e,0,1);
+const grains = new THREE.BufferGeometry();
+const gStart = new THREE.BufferAttribute(new Float32Array(3*tracks.length),3);
+const gEnd = new THREE.BufferAttribute(new Float32Array(3*tracks.length),3);
+const gFlow = new THREE.BufferAttribute(new Float32Array(3*tracks.length),3);
+grains.setAttribute('position',gStart);
+grains.setAttribute('end',gEnd);
+grains.setAttribute('current',gFlow);
+function stream() {
+  for (let i=0; i<tracks.length; i++) {
+    const [a,b,e,t] = tracks[i];
+    gStart.copyAt(i,positions,a);
+    gEnd.copyAt(i,positions,b);
+    gFlow.setXYZ(i,Math.sqrt(me.S[e]),Math.sqrt(twin.S[e]),(e*.61803399+t*.173)%1);
+  }
+  gStart.needsUpdate = gEnd.needsUpdate = gFlow.needsUpdate = true;
+}
+const fluid = new THREE.Points(grains,new THREE.ShaderMaterial({
+  uniforms:U, transparent:true, depthWrite:false, depthTest:false, blending:THREE.AdditiveBlending,
+  vertexShader: `
+    attribute vec3 end, current; uniform float time, zs, twin; varying float depth;
+    void main(){
+      float flow = mix(current.x,current.y,twin);
+      float t = .5+.49*min(1.,flow*37.)*sin(time*2.2+current.z*6.283);
+      vec3 p = mix(position,end,t)*vec3(1.,1.,zs);
+      gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
+      gl_PointSize = clamp(65./gl_Position.w,1.,3.9);
+      depth = .36*smoothstep(.001,.012,flow)*smoothstep(1.,4.,gl_PointSize);
+    }`,
+  fragmentShader:`
+    varying float depth;
+    void main(){
+      float d = length(2.*gl_PointCoord-1.);
+      gl_FragColor = vec4(depth*(1.-smoothstep(.15,1.,d)),0.,0.,1.);
+    }`
+}));
+fluid.frustumCulled=false;
+sheetScene.add(fluid);
+
+// the ground's ink, at true place and size: the model's roads in graphite, the Kennedy Boulevard study and the person's disc in blue
+const inkMat = new THREE.ShaderMaterial({ uniforms: U, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide,
+  vertexShader: 'attribute vec4 ink; uniform float zs; varying vec4 vi; varying vec3 vw; void main() { vi = ink; vw = vec3(position.xy, position.z * zs); gl_Position = projectionMatrix * viewMatrix * vec4(vw, 1.0); }',
+  fragmentShader: 'uniform vec3 eye; varying vec4 vi; varying vec3 vw; void main() { float a = vi.a < 0.0 ? -vi.a * exp(-distance(eye, vw) / 45.0) : vi.a; gl_FragColor = vec4(vi.rgb * a, a); }' });   // a negative weight fades with distance: the roads
+const solidMat = inkMat.clone(); solidMat.uniforms = U; solidMat.depthTest = solidMat.depthWrite = true; solidMat.transparent = false; solidMat.blending = THREE.NoBlending;
+const inked = (Kind, pos, ink, mat = inkMat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('ink', new THREE.Float32BufferAttribute(ink, 4)); const m = new Kind(g, mat); m.frustumCulled = false; return m; };
+const GRAPHITE = [0.17, 0.165, 0.15], BLUE = [0.09, 0.285, 0.52], TALL = .009, inkScene = new THREE.Scene(), solidScene = new THREE.Scene();
+{ const p = [], c = [];
+  for (const g of land.roads) { const a = -(g.cls === 'freeway' ? 0.9 : g.cls === 'arterial' ? 0.5 : g.cls === 'collector' ? 0.3 : 0.17) * 0.5;
+    for (const l of g.lines) for (let i = 0, x = 0, y = 0, px, py; i < l.length; i += 2) { px = x; py = y; x += l[i]; y += l[i + 1]; if (i) { p.push(px / 100, py / 100, 0, x / 100, y / 100, 0); c.push(...GRAPHITE, a, ...GRAPHITE, a); } } }
+  inkScene.add(inked(THREE.LineSegments, p, c)); }
+{ const Kn = land.kennedy, pts = o => { const q = []; for (let i = 0, u = 0, v = 0; i < o.length; i += 2) { u += o[i]; v += o[i + 1]; q.push(new THREE.Vector2(Kn.x0 + u * Kn.unit_km, Kn.y0 + v * Kn.unit_km)); } return q; };
+  const fp = [], fc = [], lp = [], lc = [], sp = [], sc = [], poly = (q, a) => { for (let i = 1; i < q.length; i++) { lp.push(q[i - 1].x, q[i - 1].y, 0, q[i].x, q[i].y, 0); lc.push(...BLUE, a, ...BLUE, a); } };
+  const tint = f => sc.push(BLUE[0] * f + 0.3 * (f - 0.6), BLUE[1] * f + 0.3 * (f - 0.6), BLUE[2] * f + 0.2 * (f - 0.6), 1);   // one blue, paler where the sun reaches it
+  for (const o of Kn.buildings) { const q = pts(o); if (q.length > 3 && q[0].equals(q[q.length - 1])) q.pop();   // true footprints; the height is drawn
+    for (const t of THREE.ShapeUtils.triangulateShape(q, [])) for (const i of t) { sp.push(q[i].x, q[i].y, TALL); tint(1.05); }
+    const out = Math.sign(THREE.ShapeUtils.area(q)) || 1;
+    for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length], l = a.distanceTo(b) || 1, lit = Math.max(0, out * ((b.y - a.y) * sun.x - (b.x - a.x) * sun.y) / l);
+      sp.push(a.x, a.y, 0, b.x, b.y, 0, b.x, b.y, TALL, a.x, a.y, 0, b.x, b.y, TALL, a.x, a.y, TALL); for (let j = 0; j < 6; j++) tint(0.6 + 0.25 * lit); } }
+  solidScene.add(inked(THREE.Mesh, sp, sc, solidMat));
+  for (const o of Kn.zones) poly(pts(o), 0.22); for (const o of Kn.roadways) poly(pts(o), 0.6); for (const o of Kn.corridor) poly(pts(o), 1);
+  for (let i = 0; i < 48; i++) { const a0 = i / 48 * 6.2832, a1 = (i + 1) / 48 * 6.2832; fp.push(X[sink], Y[sink], 0, X[sink] + 0.5 * Math.cos(a0), Y[sink] + 0.5 * Math.sin(a0), 0, X[sink] + 0.5 * Math.cos(a1), Y[sink] + 0.5 * Math.sin(a1), 0); fc.push(...BLUE, 0.9, ...BLUE, 0.9, ...BLUE, 0.9); }   // the person: 1 km across, where the sky comes down
+  for (const w of land.works) {
+    const hw = w.w_km/2, hh = w.h_km/2;
+    const q = w.shape==='ring'
+      ? Array.from({length:97},(_,i) => new THREE.Vector2(w.x + .5*w.d_km*Math.sin(i*Math.PI/48), w.y + .5*w.d_km*Math.cos(i*Math.PI/48)))
+      : [[-1,-1],[1,-1],[1,1],[-1,1],[-1,-1]].map(([a,b])=>new THREE.Vector2(w.x+a*hw,w.y+b*hh));
+    poly(q,.72);
+  }
+  inkScene.add(inked(THREE.Mesh, fp, fc), inked(THREE.LineSegments, lp, lc)); }
+
+// Low pale flakes at the 31 hanging places, 2 to 2.7 km across by road weight.
+const flake = new THREE.SphereGeometry(1,64,20,0,Math.PI*2,0,Math.PI/2);
+flake.rotateX(Math.PI/2);
+const topWeight = Math.max(...body.mass), lowWeight = Math.min(...body.mass);
+for (let i=1; i<K; i++) {
+  const v = foods[i], r = 1 + .35*(body.mass[i]-lowWeight)/(topWeight-lowWeight);
+  const weight = flake.attributes.position, p=[], c=[];
+  for (const j of flake.index.array) {
+    const x=weight.getX(j), y=weight.getY(j), z=weight.getZ(j);
+    const lit = (.3+.7*z**.45)*(.8+.20*(x*sun.x+y*sun.y+z*sun.z));
+    p.push(X[v]+r*x,Y[v]+r*y,r*.088*z);
+    c.push(.14+1.16*lit,.15+1.07*lit,.16+.83*lit,1);
+  }
+  solidScene.add(inked(THREE.Mesh,p,c,solidMat));
+}
+
+const rtA = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, samples: 4 }), rtB = rtA.clone(), rtR = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, samples: 4 }), rtO = new THREE.WebGLRenderTarget(1, 1, { samples: 4 }), rtM = rtO.clone();
+const rtS = new THREE.WebGLRenderTarget(2048, 2048, { type: THREE.HalfFloatType, depthBuffer: false }), rtL = new THREE.WebGLRenderTarget(2048, 2048, { depthBuffer: false, samples: 4 });
+const into = (rt, scene, camera) => { renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera); };
+{ const p = []; for (const c of land.counties) { const q = []; for (let i = 0; i < c.ring.length; i += 2) q.push(new THREE.Vector2(c.ring[i], c.ring[i + 1])); if (q[0].equals(q[q.length - 1])) q.pop(); for (const t of THREE.ShapeUtils.triangulateShape(q, [])) for (const i of t) p.push(q[i].x / EXT, q[i].y / EXT, 0); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }' })); m.frustumCulled = false;
+  const s = new THREE.Scene(); s.add(m); into(rtL, s, dummy); }   // the land: the eleven counties, once
+
+const CU = { ...U, invVP: { value: new THREE.Matrix4() }, tA: { value: rtA.texture }, tB: { value: rtB.texture }, tS: { value: rtS.texture }, tR: { value: rtR.texture }, tO: { value: rtO.texture }, tM: { value: rtM.texture }, tL: { value: rtL.texture },
+  k: { value: 3.94 }, f0: { value: 0.02 }, fp: { value: 2.4 }, bed: { value: 0.9 }, glare: { value: 1 },
+  zen: { value: new THREE.Vector3(.78, .86, 1.0) }, expo: { value: 1 }, a1: { value: 5.4 }, a2: { value: .83 }, a3: { value: .035 } };
+const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+const comp = new THREE.Mesh(tri, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: CU,
+  vertexShader: 'varying vec2 vp; void main() { vp = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `${noise}
+    #define KG .376
+    uniform mat4 invVP; uniform vec3 eye, sun; uniform sampler2D tA, tB, tS, tR, tO, tM, tL; uniform float k, f0, fp, bed, ext, haze, glare; varying vec2 vp;
+    uniform vec3 zen; uniform float time, expo, a1, a2, a3;
+    const vec3 HOR = vec3(1.26, 1.20, 1.09), KT = vec3(0.155, KG, 1.08);   // the tissue spends blue first
+    vec3 sky(vec3 d) { float e = abs(d.z), s = max(dot(vec3(d.xy, e), sun), 0.0); vec3 c = mix(mix(HOR, zen, smoothstep(0.0, 0.23, e)), vec3(0.95, 0.95, 0.93), smoothstep(0.3, 0.8, e));
+      return c * mix(vec3(.88,.93,1.),vec3(1.), smoothstep(.0,.12,e)) + vec3(1.0, 0.95, 0.82) * (smoothstep(0.99987, 0.99990, s) * 95.0 + pow(s, 200.0) * a1 + pow(s, 18.0) * a2 + pow(s, 3.0) * a3) * glare; }
+    void main() { vec2 uv = vp * 0.5 + 0.5; vec4 a = invVP * vec4(vp, -1.0, 1.0), b = invVP * vec4(vp, 1.0, 1.0); vec3 d = normalize(b.xyz / b.w - a.xyz / a.w), col;
+      if (d.z >= 0.0) col = sky(d);
+      else { float t = eye.z / -d.z; vec3 p = eye + d * t; vec2 gu = p.xy / (2.0 * ext) + 0.5; float inside = step(0.0, gu.x) * step(gu.x, 1.0) * step(0.0, gu.y) * step(gu.y, 1.0);
+        float sh = texture2D(tS, gu).r * inside, land = texture2D(tL, gu).r * inside; vec4 ink = texture2D(tR, uv);
+        vec3 light = vec3(.46,.56,.60) + vec3(.6,.44,.35) * exp(-k*KT*sh);
+        vec3 g = mix(vec3(.08,.26,.36),vec3(.30,.68,.91),land) * bed * light;
+        g = g * (1.0 - ink.a) + ink.rgb;
+        g = mix(HOR, g, exp(-t / (haze * 1.6)));
+        // Short waves at the surface displace only the mirror. Light gets through to the roadbed.
+        vec2 w = vec2(dot(p.xy,vec2(sun.y,-sun.x)),dot(p.xy,sun.xy))/(.79+eye.z*1.05);
+        float wave = noise2(w*vec2(11.,52.)+vec2(.04,.3)*time);
+        float wave2 = noise2(w*vec2(32.,173.)+wave*1.7-vec2(.14,.34)*time);
+        float c = noise2(w*vec2(106.,480.)+2.1*wave2+time*.48);
+        float slope = .50*wave+.33*wave2+.17*c-.50;
+        float ripples = smoothstep(.01,.16,-d.z);
+        vec2 ref = uv + ripples*vec2(.002*(wave2-.5),.017*slope);
+        float Fr = clamp(f0+(1.-f0)*pow(max(.0,1.+d.z+slope*.24*ripples),fp),0.,1.);
+        vec4 m = texture2D(tM,ref);
+        vec3 chamber = sky(d) * exp(-k*KT*texture2D(tB,ref).r);
+        vec2 delta = normalize(d.xy)-normalize(sun.xy);
+        float path = exp(-dot(delta,delta)*100. - 8.*pow(abs(d.z+sun.z),2.));
+        float glitter = path*ripples*(.1 + 9.*smoothstep(.15,.31,abs(slope)));
+        vec3 mirror = (chamber*(1.-m.a)+m.rgb)*mix(vec3(1.),vec3(.83,.94,1.),smoothstep(.0,.1,-d.z)) + glitter*vec3(1.,.86,.54);
+        col = mix(g,mirror,Fr) * mix(vec3(.88,.94,.97),vec3(1.),smoothstep(.0,.15,-d.z));
+      }
+      vec4 solid = texture2D(tO, uv); col = col * (1.0 - solid.a) + solid.rgb;   // what stands on the water
+      col *= exp(-k * KT * texture2D(tA, uv).r) * expo; gl_FragColor = vec4(mix(col, 0.75 + 0.25 * (1.0 - exp((0.75 - col) / 0.25)), step(0.75, col)), 1.0); }` }));   // a soft shoulder, so the sun's side rolls off instead of clipping
+comp.frustumCulled = false; const compScene = new THREE.Scene(); compScene.add(comp);
+
+// hairlines, drawn last: the plumb lines with their reflections, and the pencil
+const lineMat = new THREE.ShaderMaterial({ uniforms: U, depthTest: false, depthWrite: false, transparent: true,
+  vertexShader: 'attribute vec4 ink; uniform vec3 eye; uniform float haze; varying vec4 vi; void main() { vi = vec4(ink.rgb, ink.a > 1.0 ? ink.a - 1.0 : ink.a * exp(-distance(eye, position) / haze)); gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',   // a weight above 1 does not fade with distance: the pencil
+  fragmentShader: 'varying vec4 vi; void main() { gl_FragColor = vi; }' });
+const lines = n => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('ink', new THREE.BufferAttribute(new Float32Array(n * 4), 4)); const l = new THREE.LineSegments(g, lineMat); l.frustumCulled = false; return l; };
+upload(0);
+const picker = new THREE.Raycaster();
+const workLines = land.works.map(({x,y}) => {
+  picker.set(new THREE.Vector3(x,y,0), new THREE.Vector3(0,0,1));
+  const hit = picker.intersectObject(sheet,false)[0];
+  return {x,y,face:hit.face,bary:hit.barycoord};
+});
+const height = p => positions.getZ(p.face.a)*p.bary.x + positions.getZ(p.face.b)*p.bary.y + positions.getZ(p.face.c)*p.bary.z;
+const plumb = lines(4 * (K + workLines.length)), pencil = lines(8000), topScene = new THREE.Scene(); topScene.add(plumb, pencil);
+const put = (l, i, x, y, z, r, g, b, a) => { l.geometry.attributes.position.setXYZ(i, x, y, z); l.geometry.attributes.ink.setXYZW(i, r, g, b, a); };
+function hairlines(now) {
+  const pl = 0.26; foods.forEach((f, k) => { for (const [j, s, a] of [[0, 1, pl], [2, -1, pl * 0.25]]) { put(plumb, 4 * k + j, X[f], Y[f], 0, 0.23, 0.2, 0.16, a); put(plumb, 4 * k + j + 1, X[f], Y[f], s * zS[f], 0.23, 0.2, 0.16, a); } });
+  workLines.forEach((p,i) => {
+    for (const [j,sign,a] of [[0,1,.65],[2,-1,.16]]) {
+      const k = 4*(K+i)+j;
+      put(plumb,k,p.x,p.y,0,...BLUE,a);
+      put(plumb,k+1,p.x,p.y,sign*height(p),...BLUE,a);
+    }
+  });
+  let n = 0; const seg = (p, q, onWater, a) => { if (n > 7996) return; const z = s => onWater ? 0 : height(s); put(pencil, n++, p.x, p.y, z(p), 0.06, 0.17, 0.62, 1 + a); put(pencil, n++, q.x, q.y, z(q), 0.06, 0.17, 0.62, 1 + a); };
+  for (const s of strokes) { const a = s.end ? Math.max(0, 1 - (now - s.end) / 10) : 1;   // on the sky the pencil fades in ten seconds; its trace on the water stays
+    for (let i = 1; i < s.pts.length; i+=2) { if (s.end) seg(s.pts[i - 1], s.pts[i], true, 0.38); if (a > 0) seg(s.pts[i - 1], s.pts[i], false, a); } }
+  pencil.geometry.setDrawRange(0, n);
+  for (const l of [plumb, pencil]) l.geometry.attributes.position.needsUpdate = l.geometry.attributes.ink.needsUpdate = true;
+}
+
+// ---- the eye and the hand ----
+// The same unbroken sightline from the model region into Kennedy Boulevard.
+const close = new THREE.Vector3(7.06, -1.72, .36);
+const farX = 1.2, far = new THREE.Vector3(farX,oy + Math.sqrt(62**2 - (farX-ox)**2),2.2);
+const travel = document.getElementById('travel'), info = document.getElementById('info'), note = document.getElementById('note');
+let approach = 0, goal = 0;
+function moveEye(dt) {
+  approach += Math.sign(goal-approach) * Math.min(Math.abs(goal-approach),dt*.36);
+  const progress = sm(0,1,approach);
+  // Spend the last half of the move among the nearby roofs.
+  const portion = 1 - Math.expm1((1-progress)*3.2)/Math.expm1(3.2);
+  cam.position.lerpVectors(far,close,portion);
+  const yaw = THREE.MathUtils.degToRad(165 + progress*6);
+  const pitch = THREE.MathUtils.degToRad(6 - progress*.5);
+  cam.lookAt(cam.position.x+Math.sin(yaw),cam.position.y+Math.cos(yaw),cam.position.z+Math.tan(pitch));
+  cam.updateMatrixWorld();
+  const label = goal < .5 ? 'Kennedy Boulevard' : 'Pull back';
+  if (travel.textContent !== label) travel.textContent = label;
+}
+const ray = (cx, cy) => new THREE.Vector3(cx / innerWidth * 2 - 1, 1 - cy / innerHeight * 2, 0.5).unproject(cam).sub(cam.position).normalize();
+function onSky(o,d) {
+  picker.set(o,d);
+  const hit = picker.intersectObject(sheet,false)[0];
+  if (!hit) return;
+  const {x,y,z} = hit.point;
+  return { x,y,z, face:hit.face, bary:hit.barycoord };
+}
+let drag = null, mirror = 1;
+const input = () => { idleAt = performance.now(); };
+function draw(x,y) {
+  const p = onSky(cam.position,ray(x,y)), q = cur.last;
+  if (!p) { cur.last = null; return; }
+  if (q && Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z) < .015) return;
+  cur.last = p;
+  // Stop at a fold or an open edge. A stroke never bridges empty sky.
+  if (!q || Math.hypot(p.x-q.x,p.y-q.y) > 15) return;
+  if (twin === me) { me = newBody(twin.D); me.S.set(twin.S); }
+  touch(me,q.x,q.y,p.x,p.y,cur.done);
+  cur.pts.push(q,p);
+}
+canvas.addEventListener('pointerdown', e => {
+  if (drag || e.button !== 0) return;
+  goal = approach;
+  if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+  const x = e.clientX, y = e.clientY;
+  drag = {id:e.pointerId, x,y};
+  if (ray(x,y).z < 0) mirror = 0;
+  else {
+    cur = {pts:[], done:new Uint8Array(nE), end:0};
+    strokes.push(cur);
+    draw(x,y);
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== drag?.id || !cur) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  const n = Math.ceil(Math.hypot(dx,dy)/10);
+  for (let i=1; i<=n; i++) draw(drag.x+dx*i/n,drag.y+dy*i/n);
+  film(me.D,fG);
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+function release(e) {
+  if (drag?.id !== e.pointerId) return;
+  if (cur) {
+    if (cur.pts.length) {
+      cur.end = (performance.now()-t0)/1000;
+      if (!firstEnd) firstEnd = cur.end;
+      solve(me);
+      zG.set(me.h.map(hang));
+      nextTick = performance.now()+1250;
+    } else strokes.pop();
+    cur = null;
+  }
+  drag = null;
+  input();
+}
+for (const ev of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(ev,release);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (drag) return;
+  const delta = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1);
+  goal = THREE.MathUtils.clamp(approach + THREE.MathUtils.clamp(delta/1650,-.4,.4),0,1);
+}, {passive:false});
+travel.onclick = () => { goal = goal < .5 ? 1 : 0; };
+info.onclick = () => {
+  note.hidden = !note.hidden;
+  info.setAttribute('aria-expanded',String(!note.hidden));
+  goal = approach;
+};
+addEventListener('keydown', e => {
+  if (e.key.toLowerCase()==='k' || (e.key==='Escape' && !note.hidden)) info.click();
+  if (e.key==='Escape') goal = approach;
+});
+for (const ev of ['pointerdown','pointermove','wheel','keydown']) addEventListener(ev,input);
+const say = document.getElementById('say'), tell = s => { if (say.textContent !== s) { say.textContent = s; say.style.opacity = s ? 1 : 0; } };
+
+function size() { const w = innerWidth, h = innerHeight, pr = Math.min(devicePixelRatio, 1.5); renderer.setPixelRatio(pr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); for (const r of [rtA, rtB, rtR, rtO, rtM]) r.setSize(Math.round(w * pr), Math.round(h * pr)); }
+addEventListener('resize', size); size();
+let last = 0, t0 = 0;
+function frame(now) {
+  if (!t0) { t0 = now; last = now; } const dt = Math.min(0.1, (now - last) / 1000), t = (now - t0) / 1000; last = now;
+  if (!idleAt) idleAt = now;
+  if (!nextTick && now-idleAt>15000) nextTick = now+1250;
+  if (drag || !note.hidden) { if (nextTick) nextTick += dt*1000; }
+  else {
+    mirror = Math.min(1, mirror+dt/.6);
+    if (nextTick && step < 34 && now >= nextTick) {
+      // shortcut: both solves run here for the soft half minute, move them to workers for the full clock.
+      grow(me); step++; film(me.D,fG); zG.set(me.h.map(hang));
+      if (twin === me) fTG.set(fG);
+      else { grow(twin); film(twin.D,fTG); }
+      nextTick = now+1250;
+    }
+  }
+  tell(cur || !note.hidden ? '' : firstEnd ? (t-firstEnd>2 ? 'It is still soft. Draw again.' : '') : t>6 ? 'It is still soft. Draw on it.' : '');
+  moveEye(dt);
+  CU.invVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).invert(); U.time.value = t;
+  upload(dt); hairlines(t); stream();
+  fluid.visible = false;
+  U.zs.value = 1; U.twin.value = 0; U.plan.value = 1; into(rtS, sheetScene, dummy);   // the light that reaches the ground
+  fluid.visible = true;
+  U.plan.value = 0; into(rtA, sheetScene, cam);
+  U.zs.value = -1; U.twin.value = mirror; into(rtB, sheetScene, cam); into(rtM, solidScene, cam);   // the twin, hung at the body's heights, where the reflection would be
+  U.zs.value = 1; into(rtR, inkScene, cam); into(rtO, solidScene, cam);
+  renderer.setRenderTarget(null); renderer.clear(); renderer.render(compScene, dummy); renderer.render(topScene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+<nav aria-label="The three sites" style="position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:2147483000;display:flex;flex-direction:column;gap:2px;font:11px/1 system-ui,sans-serif;background:rgba(10,12,16,.8);border:1px solid rgba(255,255,255,.28);border-right:0;border-radius:8px 0 0 8px;padding:5px 4px;text-align:center"><a href="https://ipgx.github.io/zero/" title="the reference board: every website gathered" style="color:#fff;text-decoration:none;padding:3px 7px">ZERO</a><a href="https://ipgx.github.io/zero-point-one/" title="round 1: the three first websites" style="color:#fff;text-decoration:none;padding:3px 7px">0.1</a><a href="https://ipgx.github.io/one/" title="round 2: the previews and how they were made" style="color:#fff;text-decoration:none;padding:3px 7px">ONE</a></nav>

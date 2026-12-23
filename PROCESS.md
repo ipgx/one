@@ -62,7 +62,7 @@ The owner watched the work on a live page ([`swarm-view/`](swarm-view/)): a floo
 - The machine crashed once (a Windows stop error) with every agent running, probably from memory. Work in flight was lost; everything on disk survived. After that, hidden test browsers were capped at three, and browsers and GPT steps wait when memory is low.
 - Two captures running at once could photograph each other's page. A scout caught it; the tool was fixed.
 - Some websites locate a visitor by internet address, so a few captures showed the capture machine's own town. Those pictures are not published.
-- Option A's model (Fable) reached its usage limit in the middle of its preview, before its director had answered the red team. At the owner's request GPT 6.3 Astra makes Option A's preview from that director's concept.
+- Option A's model (Fable) reached its usage limit in the middle of its preview, before its director had answered the red team. At the owner's request GPT 6.3 Astra makes Option A's preview from that director's concept, and finishes the concept stage (the answer to the red team, then the review). The director's own version is kept unchanged.
 - The public reference board fell behind the research for a while because it was pushed by hand. It is now rebuilt and pushed every five minutes.
 
 ## 9. Where things stand
@@ -71,7 +71,7 @@ This section is rewritten when the state changes.
 
 | Option | Concept | Preview | Build |
 |---|---|---|---|
-| A | "Grown once, over water", written by the director. The answer to the red team and the final review are still owed | Being made by GPT 6.3 Astra | Not started |
+| A | "Grown once, over water", written by the director. GPT 6.3 Astra is finishing the answer to the red team and the review | Being made by GPT 6.3 Astra | Not started |
 | B | "Repose", by the replacement director; kept by the reviewer | Made, reviewed and fixed | Not started |
 | C | "The Hundred-Year Afternoon", kept by the reviewer | Made, reviewed and fixed | Not started |
 | D | In research | After the concept | Not started |

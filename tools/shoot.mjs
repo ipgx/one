@@ -23,12 +23,12 @@ const events = [
   ...opt('do', '').split(';').filter(Boolean).map(s => { const [t, kind, ...a] = s.split(':'); return { t: +t, kind, arg: a.join(':') } }),
 ].sort((a, b) => a.t - b.t)
 
-// At most 3 of these browsers at once on this machine: many agents share it, and it crashed once under the load. Take a slot, wait if none is free.
+// At most 3 of these browsers at once on this machine, or 6 while more than 8 GB of memory is free: many agents share it, and it crashed once under the load. Take a slot, wait if none is free.
 // Then wait (3 minutes at most) while less than 3 GB of memory is free.
 const slotDir = i => join(tmpdir(), `shoot-slot-${i}`)
 let slot = -1
 while (slot < 0) {
-  for (let i = 0; i < 3 && slot < 0; i++) {
+  for (let i = 0; i < (freemem() > 8 * 2 ** 30 ? 6 : 3) && slot < 0; i++) {
     try { mkdirSync(slotDir(i)); slot = i } catch {
       try { if (Date.now() - statSync(slotDir(i)).mtimeMs > 15 * 60e3) rmdirSync(slotDir(i)) } catch {}   // left behind by a killed run
     }

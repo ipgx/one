@@ -118,6 +118,8 @@ def station_of(role):
 
 def claude_agents(now):
     out = []
+    halt = HERE / 'halted.txt'   # when the owner last said stop: an agent silent since then was stopped, not working
+    halted = float(halt.read_text()) if halt.exists() else 0
     for run in sorted(RUNS.glob('wf_*')):
         jp = run / 'journal.jsonl'
         done = cached(jp, journal) if jp.exists() else {}
@@ -132,7 +134,7 @@ def claude_agents(now):
             if not team: continue
             role = label[2:] if team in OPTIONS else label
             last = tr.stat().st_mtime
-            status = 'done' if aid in done else 'working' if now - last < STALE else 'lost'
+            status = 'done' if aid in done else 'working' if now - last < STALE and last > halted else 'lost'
             a = {'id': aid, 'team': team, 'role': role, 'station': station_of(role), 'status': status,
                  'model': MODELS.get(info.get('pickedEffortModel'), info.get('pickedEffortModel') or info.get('model') or ''), 'start': tr.stat().st_ctime, 'last': last, 'doing': ''}
             PATHS[aid] = tr
@@ -606,9 +608,9 @@ if __name__ == '__main__':
             print(team, {k: sum(1 for a in mine if a['status'] == k) for k in ('working', 'done', 'fired', 'lost')})
             for a in mine:
                 if a['status'] in ('working', 'fired'): print('   ', a['status'], a['name'], '|', a['role'], '|', a.get('health', ''), '|', a['doing'][:70])
-        w = next(a for a in s['agents'] if a['status'] == 'working' and a['team'] != 'X')
+        w = next((a for a in s['agents'] if a['status'] == 'working' and a['team'] != 'X' and a['station'] != 'pm'), None) or next(a for a in s['agents'] if a['status'] == 'done')   # nobody may be working
         d = detail(w['id'])
-        assert d['calls'], 'a working bot should have recent actions'
+        assert d['calls'], 'a bot should have recent actions'
         for kind in ('done', 'fired'):
             x = next((a for a in s['agents'] if a['status'] == kind), None)
             if x: print(' ', kind, x['name'], '| report:', detail(x['id'])['report'][:70].replace('\n', ' '), '| fired why:', detail(x['id']).get('firedWhy', '')[:60].replace('\n', ' '))

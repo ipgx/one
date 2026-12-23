@@ -138,12 +138,12 @@ def concept(folder):
     title = re.search(r'(?m)^# (.+)$', t)
     part = re.search(r'(?ms)^## *\d*\.? *The sentence[^\n]*\n(.*?)(?=^## |\Z)', t)
     line = next((l for l in (part.group(1) if part else '').splitlines() if l.strip()), '')
-    return re.sub(r'[*_`]', '', title.group(1)).strip() if title else '', re.sub(r'[*_`>]', '', line).strip()
+    return re.sub(r'^Concept:\s*(.)', lambda m: m.group(1).upper(), re.sub(r'[*_`]', '', title.group(1)).strip()) if title else '', re.sub(r'[*_`>]', '', line).strip()
 
 
 def one():
     d = fresh('one'); n = 0; cards = []
-    for part in ('BRIEF.md', 'HOLD-BUILD.md', 'PROCESS.md', 'prompts', 'run-option-c.sh'): n += take(R2 / part, d / part)
+    for part in ('BRIEF.md', 'HOLD-BUILD.md', 'PROCESS.md', 'prompts', 'run-option-c.sh', 'run-gpt.sh'): n += take(R2 / part, d / part)
     for f in ('shoot.mjs', 'option-gated.workflow.js', 'publish-all.py'): n += take(R2 / 'tools' / f, d / 'tools' / f)
     for f in ('server.py', 'gallery.py', 'publish.sh', 'index.html', 'vendor'): n += take(R2 / 'swarm-view' / f, d / 'swarm-view' / f)
     ref = R2 / 'references'
@@ -162,12 +162,16 @@ def one():
             n += take(src / part, d / folder / part)
         n += take(src / '_swarm' / 'progress.txt', d / folder / 'PROGRESS.txt')
         title, line = concept(folder)
-        pic = f'<a href="{folder}/preview/"><img src="{folder}/preview/shot.png" alt="Option {letter}: the strongest frame of its preview"></a>' if (pv / 'shot.png').exists() else '<div class="card-empty dim">No picture yet.</div>'
+        # the preview's strongest frame; until there is one, the first sight of the look the reviewer chose
+        won = re.search(r'WINNER: (look-\d)', (src / 'reviews/preview-look.md').read_text(encoding='utf-8', errors='replace')) if (src / 'reviews/preview-look.md').exists() else None
+        best = won.group(1) if won and won.group(1) in looks else looks[0] if looks else None
+        page, shot = ('preview/', 'preview/shot.png') if ready else (f'preview/{best}/', f'preview/{best}/first.png') if best else (None, None)
+        pic = f'<a href="{folder}/{page}"><img src="{folder}/{shot}" alt="Option {letter}: the strongest frame so far"></a>' if shot else '<div class="card-empty dim">No picture yet.</div>'
         docs = ' · '.join(f'<a href="{blob}{folder}/{f}">{label}</a>' for f, label in (('CONCEPT.md', 'concept'), ('PRINCIPLES.md', 'principles'), ('BUILD-PLAN.md', 'build plan'), ('SUMMARY.md', 'summary')) if (src / f).exists())
         dirs = ' · '.join(f'<a href="https://github.com/ipgx/one/tree/main/{folder}/{f}">{f}</a>' for f in ('research', 'concepts', 'reviews', 'critique') if (src / f).exists() and any((src / f).iterdir()))
         cards.append(f'<div class="card">{pic}<h3>Option {letter} · {seed}</h3><p class="dim">{model}{"; " + NOTE[letter] if letter in NOTE else ""}</p>'
                      + (f'<p><b>{html.escape(title)}</b><br>{html.escape(line)}</p>' if title else '<p class="dim">Its team is in research.</p>' if not any((src / 'concepts').glob('concept-*.md')) else '<p class="dim">Its concept is still being chosen.</p>')
-                     + (f'<a class="go" href="{folder}/preview/">Open the preview</a>' if ready else '<p class="dim">Its preview is being made.</p>' if pv.exists() else '<p class="dim">Its preview comes after the concept.</p>')
+                     + (f'<a class="go" href="{folder}/preview/">Open the preview</a>' if ready else f'<p class="dim">Three rival looks are ready; the reviewer chose {best.replace("-", " ")}. The full preview is not made yet.</p>' if best else '<p class="dim">Its preview is being made.</p>' if pv.exists() else '<p class="dim">Its preview comes after the concept.</p>')
                      + ''.join(f'<a class="go" href="{folder}/preview/{k}/">{k.replace("-", " ")}</a>' for k in looks)
                      + f'<p><small>{docs}<br>{dirs}</small></p></div>')
     body = (f'<div class="grid">{"".join(cards)}</div>'

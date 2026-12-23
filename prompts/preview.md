@@ -52,3 +52,14 @@ Read `../prompts/gate.md`. Judge the builder of the preview: run it, view the fr
 ## Preview fix
 
 Read `critique/preview-juror.md`, `critique/preview-tester.md` and the newest `reviews/preview-*.md`. Fix every critical and major finding in `preview/index.html`. Capture the four mockup frames and `shot.png` again and view them. Update `preview/NOTES.md`. Stop there.
+
+## Preview recheck
+
+The preview was fixed after its last review, and nobody has looked at the result since. You are fresh eyes: you are not on this option's team and you did not make any of it. The owner will judge this page next.
+
+1. Read `../BRIEF.md` sections 1 to 4, then `CONCEPT.md` (the sentence, the revelation, the first two minutes) and the newest `reviews/preview-*.md`. Do not read the builder's own notes until you have looked.
+2. Run `preview/index.html` with `../tools/shoot.mjs` as a first-time visitor would: once with no input for its whole length, once with the gesture made properly, once with it made badly (too short, too early, in the wrong place). View every frame.
+3. Write `critique/preview-recheck.md`: what you feel at 5, 30 and 60 seconds; for each required fix of the last review, done or not, with the frame that shows it; anything broken, ugly or untrue that the last review missed; and whether a newcomer would understand what they found out. Each finding is critical, major or minor, with the strongest fix.
+4. End with one line: would the owner say "yes, that"?
+
+Change nothing but your report and your scratch files.
